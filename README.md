@@ -19,11 +19,11 @@ Implemented backend services:
 - Firebase Authentication with email/password login.
 - Email verification and password reset.
 - Optional device biometric verification after Firebase login for approved users.
-- Cloud Firestore persistence for accounts, posts, offers, messages,
-  notifications, favorites, and reports.
+- Cloud Firestore persistence with real-time listeners for posts, offers,
+  notifications, and accepted-post conversations.
 - Firestore security rules for authenticated and role-based access.
-- Local offline cache for OpenStreetMap tiles after an area has been viewed
-  online.
+- Firestore local persistence and a persistent OpenStreetMap tile cache after
+  an area has been viewed online.
 - Responsive Flutter layouts for mobile and web-sized screens.
 - RecyConnect launcher branding for Android, iOS, and web/PWA installs using
   `web/recycon_icon.jpg`.
@@ -48,7 +48,9 @@ previews and are not yet uploaded.
 - Select a map location/pin and see the approximate location protection used
   before a provider accepts an offer.
 - Receive, compare, accept, or decline collector/junk-shop offers.
-- Message the selected provider.
+- Every approved collector and junk shop is notified when a post is created,
+  including ordinary/low-value materials.
+- Message the selected provider in real time after an offer is accepted.
 - View notifications, collection history, ratings, reports, and regular
   contacts (Suki).
 - Edit profile information and log out securely.
@@ -61,6 +63,7 @@ previews and are not yet uploaded.
 - Filter requests by material, distance, schedule, and other visible details.
 - View the map pin or route information when permitted.
 - Send an offer with amount, unit, and message.
+- See new household posts and offer changes in real time while connected.
 - View accepted jobs and collection history.
 - Contact households through protected in-app messaging.
 - Save regular contacts and receive notifications.
@@ -99,7 +102,7 @@ flowchart TD
     M --> O[Firestore posts and offers]
     N --> O
     O --> P[Accept offer]
-    P --> Q[Protected messages and notifications]
+    P --> Q[Real-time protected messages and notifications]
     Q --> R[Collection / sold / cancelled history]
 ```
 
@@ -121,10 +124,11 @@ flowchart LR
     MAP --> CACHE
 ```
 
-The application starts in `StartupApp`, initializes Firebase, initializes the
-offline map cache, loads the saved theme preference, and then opens the login
-page. The theme toggle is available in dashboards; the login page remains
-visually focused on authentication.
+The application starts in `StartupApp`, initializes Firebase with Firestore
+local persistence, initializes the offline map cache, loads the saved theme
+preference, and then opens the login page. After login, `PostStore` subscribes
+to open posts, household-owned posts, offers, notifications, and relevant
+post messages instead of relying on a delayed one-time refresh.
 
 ## Database design
 
@@ -157,7 +161,7 @@ lastActive: server timestamp             timestamp
 
 | Collection | Purpose | Main access rule |
 | --- | --- | --- |
-| `users` | Profiles, roles, status, contact details | User sees own profile; admins manage profiles |
+| `users` | Profiles, roles, status, contact details | Users see own profile; approved provider directory entries are readable; admins manage profiles |
 | `posts` | Household recyclable pickup requests | Authenticated users see permitted posts |
 | `posts/{postId}/offers` | Collector and junk-shop offers | Household owner, offer owner, or admin |
 | `conversations/{id}/messages` | Direct and post-related messages | Message participants or admin |
@@ -240,13 +244,18 @@ continued Storage access, even though a no-cost usage quota may still apply.
 - Registration sends the verification email immediately; login requires both
   administrator approval and a verified email address. If verification is still
   pending, the login form shows a bottom notice with resend and check actions.
-- Password reset uses Firebase's reset-email flow.
+- Password reset uses Firebase's reset-email flow. Gmail delivery also
+  requires Email/Password Authentication and the reset email template/provider
+  to be enabled in the Firebase Console; users are told to check spam.
 - A user's role and approval status are controlled by administrator rules.
 - Users cannot self-register as administrators.
 - Firestore rules deny all unmatched paths by default.
 - Profiles are keyed by Firebase UID rather than a user-entered username.
 - Messages are restricted to their sender and recipient.
 - Notifications are restricted to their recipient.
+- Every new household post creates notifications for all approved collector and
+  junk-shop profiles; the provider dashboards also receive the post through a
+  Firestore real-time listener.
 - Reports are restricted to the reporter and administrators.
 - Provider access to exact pickup details is restricted by the collection flow.
 - Household identity can be displayed anonymously before offer acceptance.
@@ -270,10 +279,11 @@ before production deployment.
 
 ## Offline map behavior
 
-The map uses OpenStreetMap tiles and a local file cache. A user must open the
-needed map area once while online. Previously cached tiles can then be viewed
-without an internet connection. New areas, routing requests, and live location
-updates still require connectivity.
+The map uses OpenStreetMap tiles and a persistent app-documents cache. A user
+must open the needed map area once while online. Previously cached tiles can
+then be viewed without an internet connection. New areas, routing requests,
+and live location updates still require connectivity; no app can download an
+arbitrary uncached map area while fully offline.
 
 Offline map caching is not offline Firestore synchronization. Firestore data
 can remain temporarily available in the app's local state, but the app should
@@ -298,26 +308,24 @@ flutter build web --release
 ```
 
 The Android release artifact is available as
-`build/app/outputs/flutter-apk/RecyConnect.apk` after renaming the standard
-Flutter output. The installed Android application display name is configured
-as `RecyConnect`.
+`build/app/outputs/flutter-apk/app-release.apk`. The installed Android
+application display name is configured as `RecyConnect`.
 
 ## Release APK and installation
 
-The current Android release is published on GitHub:
+The current Android build is:
 
-- [RecyConnect v1.0.3 release](https://github.com/dayapkristine-sketch/RecyConnect/releases/tag/v1.0.3)
+- The current local release is version `1.0.4+5`. GitHub release publishing is
+  separate from pushing source code to `main`.
 
 To install a newer local release on a connected Android phone or emulator:
 
 ```powershell
-flutter clean
 flutter pub get
 flutter analyze
 flutter test
 flutter build apk --release
-Copy-Item build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/RecyConnect.apk -Force
-adb install -r build/app/outputs/flutter-apk/RecyConnect.apk
+adb install -r build/app/outputs/flutter-apk/app-release.apk
 ```
 
 The phone may ask you to allow installation from the browser or file manager.
