@@ -323,6 +323,46 @@ class AppProvider extends ChangeNotifier {
     }
   }
 
+  /// Restores Firebase Authentication and the Firestore profile after a
+  /// browser refresh or an app restart.
+  Future<String?> restoreFirebaseSession() async {
+    try {
+      final firebaseUser = FirebaseService.auth.currentUser;
+      if (firebaseUser == null) return null;
+      await firebaseUser.reload();
+      final refreshed = FirebaseService.auth.currentUser;
+      if (refreshed == null) return null;
+      if (!refreshed.emailVerified) {
+        emailVerificationRequired = true;
+        await FirebaseService.signOut();
+        return 'Please verify your email address before continuing.';
+      }
+      final user = await FirebaseService.loadCurrentUserProfile();
+      if (user == null) {
+        await FirebaseService.signOut();
+        return 'Your account profile is not ready. Please contact the administrator.';
+      }
+      if (user.status != AccountStatus.approved) {
+        await FirebaseService.signOut();
+        return switch (user.status) {
+          AccountStatus.pending =>
+            'Your account is still waiting for administrator approval.',
+          AccountStatus.rejected =>
+            'Your registration was rejected. Please contact the administrator.',
+          AccountStatus.suspended => 'Your account is currently suspended.',
+          AccountStatus.approved => null,
+        };
+      }
+      currentUser = user;
+      notifyListeners();
+      return null;
+    } on FirebaseAuthException catch (error) {
+      return error.message ?? 'Unable to restore your session.';
+    } catch (error) {
+      return 'Unable to restore your session: $error';
+    }
+  }
+
   Future<String?> resendVerificationEmail() async {
     try {
       await FirebaseService.sendEmailVerification();

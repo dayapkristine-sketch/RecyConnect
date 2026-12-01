@@ -149,6 +149,42 @@ class FirebaseService {
     );
   }
 
+  /// Restores the signed-in Firebase session after an app/browser refresh.
+  static Future<AppUser?> loadCurrentUserProfile() async {
+    final firebaseUser = auth.currentUser;
+    if (firebaseUser == null) return null;
+    await firebaseUser.reload();
+    final refreshedUser = auth.currentUser;
+    if (refreshedUser == null) return null;
+    final snapshot = await db.collection('users').doc(refreshedUser.uid).get();
+    if (!snapshot.exists) return null;
+    final data = snapshot.data() ?? <String, dynamic>{};
+    return AppUser(
+      firebaseUid: refreshedUser.uid,
+      fullName:
+          (data['fullName'] as String?) ??
+          refreshedUser.displayName ??
+          'RecyConnect user',
+      username: (data['username'] as String?) ?? refreshedUser.email ?? '',
+      password: '',
+      email: refreshedUser.email ?? (data['email'] as String?) ?? '',
+      role: UserRole.values.firstWhere(
+        (value) => value.name == data['role'],
+        orElse: () => UserRole.household,
+      ),
+      idType: IdType.values.firstWhere(
+        (value) => value.name == data['idType'],
+        orElse: () => IdType.other,
+      ),
+      phone: (data['phone'] as String?) ?? '',
+      address: (data['address'] as String?) ?? '',
+      status: AccountStatus.values.firstWhere(
+        (value) => value.name == data['status'],
+        orElse: () => AccountStatus.pending,
+      ),
+    );
+  }
+
   static Future<void> sendEmailVerification() async {
     final user = auth.currentUser;
     if (user == null) {

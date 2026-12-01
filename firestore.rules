@@ -41,6 +41,7 @@ service cloud.firestore {
       allow create: if signedIn() && request.resource.data.householdUid == request.auth.uid;
       allow update: if isAdmin() ||
         (signedIn() &&
+         request.resource.data.householdUid == resource.data.householdUid &&
          (resource.data.householdUid == request.auth.uid ||
           resource.data.acceptedProviderUid == request.auth.uid));
       allow delete: if isAdmin() ||
@@ -66,6 +67,13 @@ service cloud.firestore {
         request.resource.data.fromUid == request.auth.uid &&
         request.resource.data.toUid is string;
       allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /directConversations/{conversationId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.memberUids;
+      allow create, update: if signedIn() &&
+        request.auth.uid in request.resource.data.memberUids;
       allow delete: if isAdmin();
     }
 

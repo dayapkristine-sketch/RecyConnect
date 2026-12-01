@@ -65,6 +65,7 @@ class PriceOffer {
 class RecyclablePost {
   RecyclablePost({
     required this.id,
+    this.householdUid,
     required this.householdUsername,
     required this.householdName,
     required this.householdPhone,
@@ -84,6 +85,10 @@ class RecyclablePost {
   }) : createdAt = createdAt ?? DateTime.now();
 
   final String id;
+
+  /// Firebase UID of the household that owns this post.
+  /// It must never be replaced by a provider UID during offer/status updates.
+  String? householdUid;
   final String householdUsername;
   final String householdName;
   final String householdPhone;

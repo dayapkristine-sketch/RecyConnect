@@ -847,7 +847,7 @@ class _PostTabState extends State<_PostTab> {
   }
 
   // ---------------- submit
-  void _submitPost() {
+  Future<void> _submitPost() async {
     final valid = _formKey.currentState!.validate();
     setState(() => _pinMissing = _pin == null);
     if (!valid || _pin == null) return;
@@ -874,7 +874,7 @@ class _PostTabState extends State<_PostTab> {
       label = fmtDateTime(when);
     }
 
-    store.addPost(
+    final error = await store.addPost(
       RecyclablePost(
         id: store.newId('post'),
         householdUsername: user.username,
@@ -894,6 +894,11 @@ class _PostTabState extends State<_PostTab> {
         anonymous: _anonymous,
       ),
     );
+    if (!mounted) return;
+    if (error != null) {
+      _snack(error);
+      return;
+    }
 
     _quantityController.clear();
     _notesController.clear();
@@ -1409,12 +1414,14 @@ class _HouseholdPostCard extends StatelessWidget {
                       if (o.status == OfferStatus.pending) ...[
                         TextButton(
                           onPressed: () =>
-                              store.respondOffer(post, o, accept: false),
+                              () async =>
+                                  store.respondOffer(post, o, accept: false),
                           child: const Text('Decline'),
                         ),
                         FilledButton(
                           onPressed: () =>
-                              store.respondOffer(post, o, accept: true),
+                              () async =>
+                                  store.respondOffer(post, o, accept: true),
                           child: const Text('Accept'),
                         ),
                       ] else

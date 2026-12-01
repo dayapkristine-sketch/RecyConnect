@@ -8,8 +8,12 @@ import 'package:provider/provider.dart';
 import 'firebase_options.dart';
 import 'providers/app_provider.dart';
 import 'providers/post_store.dart';
+import 'models/user_model.dart';
+import 'screens/admin/admin_dashboard.dart';
 import 'screens/auth/login_page.dart';
 import 'screens/auth/loading_page.dart';
+import 'screens/dashboards/household_dashboard.dart';
+import 'screens/dashboards/role_dashboard.dart';
 import 'theme/app_theme.dart';
 import 'widgets/osm_map.dart';
 
@@ -75,10 +79,7 @@ class _StartupAppState extends State<StartupApp> {
       );
     }
     return MultiProvider(
-      providers: [
-        ChangeNotifierProvider.value(value: appProvider),
-        ChangeNotifierProvider(create: (_) => PostStore()),
-      ],
+      providers: [ChangeNotifierProvider.value(value: appProvider)],
       child: const RecyConnectApp(),
     );
   }
@@ -140,6 +141,18 @@ class RecyConnectApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ChangeNotifierProvider(
+      create: (_) => PostStore(),
+      child: const _RecyConnectMaterialApp(),
+    );
+  }
+}
+
+class _RecyConnectMaterialApp extends StatelessWidget {
+  const _RecyConnectMaterialApp();
+
+  @override
+  Widget build(BuildContext context) {
     final app = context.watch<AppProvider>();
     return MaterialApp(
       debugShowCheckedModeBanner: false,
@@ -147,7 +160,53 @@ class RecyConnectApp extends StatelessWidget {
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
       themeMode: app.isDarkMode ? ThemeMode.dark : ThemeMode.light,
-      home: const LoginPage(),
+      home: const _SessionGate(),
     );
+  }
+}
+
+class _SessionGate extends StatefulWidget {
+  const _SessionGate();
+
+  @override
+  State<_SessionGate> createState() => _SessionGateState();
+}
+
+class _SessionGateState extends State<_SessionGate> {
+  String? _message;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _restore();
+  }
+
+  Future<void> _restore() async {
+    final app = context.read<AppProvider>();
+    final store = context.read<PostStore>();
+    final message = await app.restoreFirebaseSession();
+    if (app.currentUser != null) {
+      await store.loadForCurrentUser();
+    }
+    if (!mounted) return;
+    setState(() {
+      _message = message;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const LoadingPage(message: 'Restoring your secure session...');
+    }
+    final user = context.watch<AppProvider>().currentUser;
+    if (user == null) {
+      return LoginPage(initialMessage: _message);
+    }
+    if (user.role == UserRole.admin) return const AdminDashboard();
+    if (user.role == UserRole.household) return const HouseholdDashboard();
+    return const RoleDashboard();
   }
 }

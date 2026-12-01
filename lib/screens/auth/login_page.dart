@@ -13,7 +13,9 @@ import '../dashboards/role_dashboard.dart';
 import '../dashboards/household_dashboard.dart';
 
 class LoginPage extends StatefulWidget {
-  const LoginPage({super.key});
+  const LoginPage({super.key, this.initialMessage});
+
+  final String? initialMessage;
   @override
   State<LoginPage> createState() => _LoginPageState();
 }
@@ -25,6 +27,19 @@ class _LoginPageState extends State<LoginPage> {
   bool _hidePassword = true;
   bool _showVerificationNotice = false;
   bool _checkingVerification = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final message = widget.initialMessage;
+    if (message != null && message.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
+      });
+    }
+  }
 
   @override
   void dispose() {

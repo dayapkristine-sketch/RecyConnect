@@ -8,8 +8,9 @@ import 'package:latlong2/latlong.dart';
 import '../models/recyclable_post.dart';
 import '../services/firebase_service.dart';
 
-/// In-memory store for posts, offers, notifications, and Suki contacts.
-/// Replace this with a repository when backend persistence is added.
+/// Firestore-backed store for posts, offers, notifications, messages, and
+/// Suki contacts. Lists are UI caches; Firestore is the durable source of
+/// truth and snapshot listeners keep them current.
 class PostStore extends ChangeNotifier {
   final List<RecyclablePost> _posts = [];
   final List<AppNotification> _notifications = [];
@@ -30,6 +31,15 @@ class PostStore extends ChangeNotifier {
   final Map<String, Map<String, List<PostMessage>>> _messageSnapshots = {};
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
   _notificationSubscription;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
+  _directConversationSubscription;
+  final Map<
+    String,
+    List<StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>
+  >
+  _directMessageSubscriptions = {};
+  final Map<String, Map<String, List<DirectMessage>>> _directMessageSnapshots =
+      {};
   final Map<String, Set<String>> _postSourceIds = {};
   int _nextId = 0;
 
@@ -83,36 +93,51 @@ class PostStore extends ChangeNotifier {
   int unreadFor(String username) =>
       _notifications.where((n) => n.toUsername == username && !n.read).length;
 
-  void addPost(RecyclablePost post) {
+  Future<String?> addPost(RecyclablePost post) async {
+    final uid = _uid;
+    if (uid == null) return 'Your session has expired. Please log in again.';
+    post.householdUid = uid;
     _posts.add(post);
-    unawaited(_savePost(post));
+    try {
+      await _savePost(post);
+    } catch (error) {
+      _posts.remove(post);
+      notifyListeners();
+      return 'Could not save your post. Please try again. $error';
+    }
     // Every approved collector and junk shop is notified for every post.
     // The old implementation only notified the in-memory providers and only
     // when highValue was true, which made notifications incomplete and late.
     unawaited(_notifyAllProviders(post));
     notifyListeners();
+    return null;
   }
 
   Future<void> _notifyAllProviders(RecyclablePost post) async {
     final senderUid = _uid;
     if (senderUid == null) return;
-    final providers = await _db
-        .collection('users')
-        .where('role', whereIn: ['collector', 'junkShop'])
-        .where('status', isEqualTo: 'approved')
-        .get();
-    for (final provider in providers.docs) {
-      if (provider.id == senderUid) continue;
-      final data = provider.data();
-      final username = data['username'] as String?;
-      if (username == null || username.isEmpty) continue;
-      await _saveNotificationForUid(
-        provider.id,
-        username,
-        'New ${post.material} post is available. You may send an offer.',
-        postId: post.id,
-        fromUid: senderUid,
-      );
+    try {
+      final providers = await _db
+          .collection('users')
+          .where('role', whereIn: ['collector', 'junkShop'])
+          .where('status', isEqualTo: 'approved')
+          .get();
+      for (final provider in providers.docs) {
+        if (provider.id == senderUid) continue;
+        final data = provider.data();
+        final username = data['username'] as String?;
+        if (username == null || username.isEmpty) continue;
+        await _saveNotificationForUid(
+          provider.id,
+          username,
+          'New ${post.material} post is available. You may send an offer.',
+          postId: post.id,
+          fromUid: senderUid,
+        );
+      }
+    } catch (_) {
+      // The post is already durable. The retry on the next authenticated
+      // session will complete provider notification fan-out if needed.
     }
   }
 
@@ -209,7 +234,7 @@ class PostStore extends ChangeNotifier {
     return null;
   }
 
-  String? sendOffer(
+  Future<String?> sendOffer(
     RecyclablePost post, {
     required String collectorUsername,
     required String collectorName,
@@ -218,7 +243,7 @@ class PostStore extends ChangeNotifier {
     required double amount,
     required String unit,
     String message = '',
-  }) {
+  }) async {
     if (post.status != PostStatus.posted) return 'This post is no longer open.';
     if (post.offerBy(collectorUsername) != null) {
       return 'You already sent an offer.';
@@ -237,8 +262,14 @@ class PostStore extends ChangeNotifier {
         message: message,
       ),
     );
-    unawaited(_savePost(post));
-    unawaited(_saveOffer(post, post.offers.last));
+    final offer = post.offers.last;
+    try {
+      await _saveOffer(post, offer);
+    } catch (error) {
+      post.offers.remove(offer);
+      notifyListeners();
+      return 'Could not save your offer. Please try again. $error';
+    }
     _notify(
       post.householdUsername,
       '$collectorName sent an offer for your ${post.material} post.',
@@ -248,14 +279,14 @@ class PostStore extends ChangeNotifier {
     return null;
   }
 
-  void respondOffer(
+  Future<void> respondOffer(
     RecyclablePost post,
     PriceOffer offer, {
     required bool accept,
-  }) {
+  }) async {
     if (offer.status != OfferStatus.pending) return;
     offer.status = accept ? OfferStatus.accepted : OfferStatus.declined;
-    unawaited(_saveOffer(post, offer));
+    await _saveOffer(post, offer);
     if (accept) {
       post.status = PostStatus.accepted;
       post.acceptedOfferId = offer.id;
@@ -268,7 +299,7 @@ class PostStore extends ChangeNotifier {
       for (final other in post.offers) {
         if (other.id != offer.id && other.status == OfferStatus.pending) {
           other.status = OfferStatus.declined;
-          unawaited(_saveOffer(post, other));
+          await _saveOffer(post, other);
         }
       }
     } else {
@@ -278,7 +309,7 @@ class PostStore extends ChangeNotifier {
         postId: post.id,
       );
     }
-    unawaited(_savePost(post));
+    await _savePost(post);
     notifyListeners();
   }
 
@@ -381,7 +412,7 @@ class PostStore extends ChangeNotifier {
     String? postId,
     required String fromUid,
   }) async {
-    final id = newId('notification');
+    final id = 'post-${postId ?? 'general'}-provider-$toUid';
     final notification = AppNotification(
       id: id,
       toUsername: toUsername,
@@ -389,15 +420,16 @@ class PostStore extends ChangeNotifier {
       postId: postId,
     );
     _notifications.add(notification);
+    // Do not overwrite `read` on retry. An omitted read field is treated as
+    // unread by the client and lets a durable retry use merge semantics.
     await _db.collection('notifications').doc(id).set({
       'fromUid': fromUid,
       'toUid': toUid,
       'toUsername': toUsername,
       'message': message,
       'postId': postId,
-      'read': false,
       'sentAt': Timestamp.fromDate(notification.sentAt),
-    });
+    }, SetOptions(merge: true));
   }
 
   Future<void> _saveNotification(AppNotification notification) async {
@@ -414,6 +446,22 @@ class PostStore extends ChangeNotifier {
       'read': notification.read,
       'sentAt': Timestamp.fromDate(notification.sentAt),
     });
+  }
+
+  Future<void> _retryProviderNotifications(String householdUid) async {
+    try {
+      final posts = await _db
+          .collection('posts')
+          .where('householdUid', isEqualTo: householdUid)
+          .where('status', isEqualTo: PostStatus.posted.name)
+          .get();
+      for (final doc in posts.docs) {
+        final post = _postFromMap(doc.id, doc.data());
+        if (post != null) await _notifyAllProviders(post);
+      }
+    } catch (_) {
+      // A later online session will retry the fan-out.
+    }
   }
 
   Future<void> loadForCurrentUser() async {
@@ -435,12 +483,18 @@ class PostStore extends ChangeNotifier {
         'mine',
         _db.collection('posts').where('householdUid', isEqualTo: uid),
       );
+      _watchPosts(
+        'accepted',
+        _db.collection('posts').where('acceptedProviderUid', isEqualTo: uid),
+      );
       _notificationSubscription = _db
           .collection('notifications')
           .where('toUid', isEqualTo: uid)
           .snapshots()
           .listen(_replaceNotifications);
       await _loadSuki(uid);
+      _watchDirectConversations(uid);
+      unawaited(_retryProviderNotifications(uid));
       notifyListeners();
     } catch (_) {
       // The local cache remains usable when Firestore is temporarily offline.
@@ -581,6 +635,82 @@ class PostStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _watchDirectConversations(String uid) {
+    _directConversationSubscription = _db
+        .collection('directConversations')
+        .where('memberUids', arrayContains: uid)
+        .snapshots()
+        .listen((snapshot) {
+          for (final doc in snapshot.docs) {
+            _watchDirectMessages(doc.id, uid);
+          }
+        });
+  }
+
+  void _watchDirectMessages(String conversationId, String uid) {
+    if (_directMessageSubscriptions.containsKey(conversationId)) return;
+    final ref = _db
+        .collection('conversations')
+        .doc(conversationId)
+        .collection('messages');
+    final subscriptions =
+        <StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>[];
+    void onSnapshot(
+      String direction,
+      QuerySnapshot<Map<String, dynamic>> snapshot,
+    ) {
+      final messages = snapshot.docs.map((doc) {
+        final data = doc.data();
+        return DirectMessage(
+          id: doc.id,
+          fromUsername: (data['fromUsername'] as String?) ?? '',
+          fromName: (data['fromName'] as String?) ?? '',
+          toUsername: (data['toUsername'] as String?) ?? '',
+          text: (data['text'] as String?) ?? '',
+          sentAt: _date(data['sentAt']),
+        );
+      }).toList();
+      final sides = _directMessageSnapshots.putIfAbsent(
+        conversationId,
+        () => {},
+      );
+      sides[direction] = messages;
+      final usernames = sides.values
+          .expand((items) => items)
+          .map(
+            (message) => message.fromUsername == _username
+                ? message.toUsername
+                : message.fromUsername,
+          )
+          .toSet();
+      _directMessages.removeWhere(
+        (message) => usernames.contains(
+          message.fromUsername == _username
+              ? message.toUsername
+              : message.fromUsername,
+        ),
+      );
+      for (final side in sides.values) {
+        _directMessages.addAll(side);
+      }
+      notifyListeners();
+    }
+
+    subscriptions.add(
+      ref
+          .where('fromUid', isEqualTo: uid)
+          .snapshots()
+          .listen((snapshot) => onSnapshot('from', snapshot)),
+    );
+    subscriptions.add(
+      ref
+          .where('toUid', isEqualTo: uid)
+          .snapshots()
+          .listen((snapshot) => onSnapshot('to', snapshot)),
+    );
+    _directMessageSubscriptions[conversationId] = subscriptions;
+  }
+
   void _stopRealtimeListeners() {
     for (final subscription in _postSubscriptions) {
       unawaited(subscription.cancel());
@@ -597,8 +727,19 @@ class PostStore extends ChangeNotifier {
     }
     _messageSubscriptions.clear();
     _messageSnapshots.clear();
+    for (final subscriptions in _directMessageSubscriptions.values) {
+      for (final subscription in subscriptions) {
+        unawaited(subscription.cancel());
+      }
+    }
+    _directMessageSubscriptions.clear();
+    _directMessageSnapshots.clear();
     unawaited(_notificationSubscription?.cancel() ?? Future<void>.value());
     _notificationSubscription = null;
+    unawaited(
+      _directConversationSubscription?.cancel() ?? Future<void>.value(),
+    );
+    _directConversationSubscription = null;
     _postSourceIds.clear();
   }
 
@@ -611,8 +752,9 @@ class PostStore extends ChangeNotifier {
   Future<void> _savePost(RecyclablePost post) async {
     final uid = _uid;
     if (uid == null) return;
+    post.householdUid ??= uid;
     await _db.collection('posts').doc(post.id).set({
-      'householdUid': uid,
+      'householdUid': post.householdUid,
       'householdUsername': post.householdUsername,
       'householdName': post.householdName,
       'householdPhone': post.householdPhone,
@@ -689,10 +831,17 @@ class PostStore extends ChangeNotifier {
     final uid = _uid;
     if (uid == null) return;
     final toUid = await _uidForUsername(message.toUsername);
+    if (toUid == null) return;
     final conversationId = [message.fromUsername, message.toUsername]..sort();
+    final conversationKey = conversationId.join('__');
+    await _db.collection('directConversations').doc(conversationKey).set({
+      'memberUids': [uid, toUid],
+      'memberUsernames': conversationId,
+      'updatedAt': Timestamp.fromDate(message.sentAt),
+    }, SetOptions(merge: true));
     await _db
         .collection('conversations')
-        .doc(conversationId.join('__'))
+        .doc(conversationKey)
         .collection('messages')
         .doc(message.id)
         .set({
@@ -727,6 +876,7 @@ class PostStore extends ChangeNotifier {
     final createdAt = _date(data['createdAt']) ?? DateTime.now();
     final post = RecyclablePost(
       id: id,
+      householdUid: data['householdUid'] as String?,
       householdUsername: (data['householdUsername'] as String?) ?? '',
       householdName: (data['householdName'] as String?) ?? 'Household',
       householdPhone: (data['householdPhone'] as String?) ?? '',

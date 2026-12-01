@@ -39,11 +39,11 @@ class _RequestDetailsPageState extends State<RequestDetailsPage> {
     super.dispose();
   }
 
-  void _sendOffer() {
+  Future<void> _sendOffer() async {
     if (!_formKey.currentState!.validate()) return;
     final me = context.read<AppProvider>().currentUser;
     if (me == null) return;
-    final err = context.read<PostStore>().sendOffer(
+    final err = await context.read<PostStore>().sendOffer(
       widget.post,
       collectorUsername: me.username,
       collectorName: me.fullName,
@@ -53,6 +53,7 @@ class _RequestDetailsPageState extends State<RequestDetailsPage> {
       unit: _unit,
       message: _message.text.trim(),
     );
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(err ?? 'Offer sent to the household.')),
     );

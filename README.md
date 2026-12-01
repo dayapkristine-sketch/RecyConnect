@@ -24,6 +24,8 @@ Implemented backend services:
 - Firestore security rules for authenticated and role-based access.
 - Firestore local persistence and a persistent OpenStreetMap tile cache after
   an area has been viewed online.
+- Firebase Auth session restoration after browser/app refresh, so an approved
+  user returns to the correct dashboard instead of being sent to login.
 - Responsive Flutter layouts for mobile and web-sized screens.
 - RecyConnect launcher branding for Android, iOS, and web/PWA installs using
   `web/recycon_icon.jpg`.
@@ -48,9 +50,12 @@ previews and are not yet uploaded.
 - Select a map location/pin and see the approximate location protection used
   before a provider accepts an offer.
 - Receive, compare, accept, or decline collector/junk-shop offers.
+- Offers are stored in Firestore and are reloaded for the household after a
+  refresh; accepted providers can continue the same conversation.
 - Every approved collector and junk shop is notified when a post is created,
   including ordinary/low-value materials.
-- Message the selected provider in real time after an offer is accepted.
+- Message the selected provider in real time after an offer is accepted;
+  direct conversation metadata and messages are durable across devices.
 - View notifications, collection history, ratings, reports, and regular
   contacts (Suki).
 - Edit profile information and log out securely.
@@ -63,7 +68,7 @@ previews and are not yet uploaded.
 - Filter requests by material, distance, schedule, and other visible details.
 - View the map pin or route information when permitted.
 - Send an offer with amount, unit, and message.
-- See new household posts and offer changes in real time while connected.
+- See every household post and offer change in real time while connected.
 - View accepted jobs and collection history.
 - Contact households through protected in-app messaging.
 - Save regular contacts and receive notifications.
@@ -125,10 +130,20 @@ flowchart LR
 ```
 
 The application starts in `StartupApp`, initializes Firebase with Firestore
-local persistence, initializes the offline map cache, loads the saved theme
-preference, and then opens the login page. After login, `PostStore` subscribes
-to open posts, household-owned posts, offers, notifications, and relevant
-post messages instead of relying on a delayed one-time refresh.
+local persistence, initializes the offline map cache, and loads the saved
+theme preference. The session gate restores the Firebase Auth session and
+routes an approved user directly to the correct dashboard after a browser,
+desktop, or mobile refresh. After authentication, `PostStore` subscribes to
+open posts, household-owned posts, accepted-provider posts, offers,
+notifications, direct conversations, and relevant post messages instead of
+relying on delayed one-time refreshes.
+
+Posts, offers, offer decisions, notifications, and messages are durable
+Firestore records. A household UID is written when a post is created and is
+never replaced by a provider UID during offer or status updates. Notification
+records use stable IDs and are retried when the household reconnects, so every
+approved collector and junk shop receives every post, not only high-value
+posts.
 
 ## Database design
 
@@ -164,6 +179,7 @@ lastActive: server timestamp             timestamp
 | `users` | Profiles, roles, status, contact details | Users see own profile; approved provider directory entries are readable; admins manage profiles |
 | `posts` | Household recyclable pickup requests | Authenticated users see permitted posts |
 | `posts/{postId}/offers` | Collector and junk-shop offers | Household owner, offer owner, or admin |
+| `directConversations/{id}` | Durable direct-chat membership and last update | Conversation participants |
 | `conversations/{id}/messages` | Direct and post-related messages | Message participants or admin |
 | `notifications` | User-specific notifications | Recipient or admin actions |
 | `favorites` | Suki / regular contacts | Owner or administrator |
