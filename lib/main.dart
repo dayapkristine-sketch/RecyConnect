@@ -188,6 +188,13 @@ class _SessionGateState extends State<_SessionGate> {
     final message = await app.restoreFirebaseSession();
     if (app.currentUser != null) {
       await store.loadForCurrentUser();
+      if (app.currentUser?.role == UserRole.admin) {
+        // The normal login flow loads the admin directory explicitly. Do the
+        // same after a browser/app refresh so approved users are not missing
+        // from the Users and Approvals screens after session restoration.
+        await app.loadUsersFromFirebase();
+        app.startAdminUserSync();
+      }
     }
     if (!mounted) return;
     setState(() {
