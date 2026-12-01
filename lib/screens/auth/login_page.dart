@@ -152,6 +152,14 @@ class _LoginPageState extends State<LoginPage> {
               if (result != null) {
                 ScaffoldMessenger.of(context)
                     .showSnackBar(SnackBar(content: Text(result)));
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Reset link sent. Check your Gmail inbox and spam folder.',
+                    ),
+                  ),
+                );
               }
             },
             child: const Text('Send reset link'),

@@ -12,7 +12,7 @@ dynamic _mapTileStore;
 Future<void> initializeOfflineMapCache() async {
   if (kIsWeb) return;
   try {
-    final directory = await getTemporaryDirectory();
+    final directory = await getApplicationDocumentsDirectory();
     _mapTileStore = FileCacheStore('${directory.path}/recyconnect_map_tiles');
   } catch (_) {
     // The map can still use the network provider if a local cache is

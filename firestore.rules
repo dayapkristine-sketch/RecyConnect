@@ -17,7 +17,11 @@ service cloud.firestore {
     }
 
     match /users/{uid} {
-      allow read: if isOwner(uid) || isAdmin();
+      // Approved provider directory entries are readable so households can
+      // notify every collector and junkshop when a post is created.
+      allow read: if isOwner(uid) || isAdmin() ||
+        (resource.data.status == 'approved' &&
+         (resource.data.role == 'collector' || resource.data.role == 'junkShop'));
       allow create: if isOwner(uid) && request.resource.data.role != 'admin';
       // Role, approval status, and verification flags must be server/admin controlled.
       allow update: if isAdmin() ||

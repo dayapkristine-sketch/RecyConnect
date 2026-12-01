@@ -17,6 +17,20 @@ class PostStore extends ChangeNotifier {
   final List<PostMessage> _messages = [];
   final List<DirectMessage> _directMessages = [];
   final Set<String> _providers = {};
+  String _username = '';
+  final List<StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>
+  _postSubscriptions = [];
+  final Map<String, StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>
+  _offerSubscriptions = {};
+  final Map<
+    String,
+    List<StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>
+  >
+  _messageSubscriptions = {};
+  final Map<String, Map<String, List<PostMessage>>> _messageSnapshots = {};
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
+  _notificationSubscription;
+  final Map<String, Set<String>> _postSourceIds = {};
   int _nextId = 0;
 
   FirebaseFirestore get _db => FirebaseService.db;
@@ -72,16 +86,34 @@ class PostStore extends ChangeNotifier {
   void addPost(RecyclablePost post) {
     _posts.add(post);
     unawaited(_savePost(post));
-    if (post.highValue) {
-      for (final username in _providers) {
-        _notify(
-          username,
-          'High-value material posted: ${post.material}. You may want to send an offer.',
-          postId: post.id,
-        );
-      }
-    }
+    // Every approved collector and junk shop is notified for every post.
+    // The old implementation only notified the in-memory providers and only
+    // when highValue was true, which made notifications incomplete and late.
+    unawaited(_notifyAllProviders(post));
     notifyListeners();
+  }
+
+  Future<void> _notifyAllProviders(RecyclablePost post) async {
+    final senderUid = _uid;
+    if (senderUid == null) return;
+    final providers = await _db
+        .collection('users')
+        .where('role', whereIn: ['collector', 'junkShop'])
+        .where('status', isEqualTo: 'approved')
+        .get();
+    for (final provider in providers.docs) {
+      if (provider.id == senderUid) continue;
+      final data = provider.data();
+      final username = data['username'] as String?;
+      if (username == null || username.isEmpty) continue;
+      await _saveNotificationForUid(
+        provider.id,
+        username,
+        'New ${post.material} post is available. You may send an offer.',
+        postId: post.id,
+        fromUid: senderUid,
+      );
+    }
   }
 
   void registerProvider(String username) {
@@ -342,6 +374,32 @@ class PostStore extends ChangeNotifier {
     unawaited(_saveNotification(notification));
   }
 
+  Future<void> _saveNotificationForUid(
+    String toUid,
+    String toUsername,
+    String message, {
+    String? postId,
+    required String fromUid,
+  }) async {
+    final id = newId('notification');
+    final notification = AppNotification(
+      id: id,
+      toUsername: toUsername,
+      message: message,
+      postId: postId,
+    );
+    _notifications.add(notification);
+    await _db.collection('notifications').doc(id).set({
+      'fromUid': fromUid,
+      'toUid': toUid,
+      'toUsername': toUsername,
+      'message': message,
+      'postId': postId,
+      'read': false,
+      'sentAt': Timestamp.fromDate(notification.sentAt),
+    });
+  }
+
   Future<void> _saveNotification(AppNotification notification) async {
     final fromUid = _uid;
     if (fromUid == null) return;
@@ -361,35 +419,193 @@ class PostStore extends ChangeNotifier {
   Future<void> loadForCurrentUser() async {
     final uid = _uid;
     if (uid == null) return;
+    final profile = await _db.collection('users').doc(uid).get();
+    _username = (profile.data()?['username'] as String?) ?? '';
+    _stopRealtimeListeners();
+    _posts.clear();
+    _messages.clear();
+    _notifications.clear();
+    _suki.clear();
     try {
-      final snapshots = await Future.wait([
-        _db.collection('posts').where('status', isEqualTo: 'posted').get(),
-        _db.collection('posts').where('householdUid', isEqualTo: uid).get(),
-      ]);
-      final docs = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
-      for (final snapshot in snapshots) {
-        for (final doc in snapshot.docs) {
-          docs[doc.id] = doc;
-        }
-      }
-      for (final doc in docs.values) {
-        if (postById(doc.id) != null) continue;
-        final post = _postFromMap(doc.id, doc.data());
-        if (post == null) continue;
-        final offers = await doc.reference.collection('offers').get();
-        for (final offerDoc in offers.docs) {
-          final offer = _offerFromMap(offerDoc.id, post.id, offerDoc.data());
-          if (offer != null) post.offers.add(offer);
-        }
-        _posts.add(post);
-        await _loadPostMessages(post.id, uid);
-      }
+      _watchPosts(
+        'open',
+        _db.collection('posts').where('status', isEqualTo: 'posted'),
+      );
+      _watchPosts(
+        'mine',
+        _db.collection('posts').where('householdUid', isEqualTo: uid),
+      );
+      _notificationSubscription = _db
+          .collection('notifications')
+          .where('toUid', isEqualTo: uid)
+          .snapshots()
+          .listen(_replaceNotifications);
       await _loadSuki(uid);
-      await _loadNotifications(uid);
       notifyListeners();
     } catch (_) {
       // The local cache remains usable when Firestore is temporarily offline.
     }
+  }
+
+  void _watchPosts(String source, Query<Map<String, dynamic>> query) {
+    _postSubscriptions.add(
+      query.snapshots().listen((snapshot) {
+        final ids = snapshot.docs.map((doc) => doc.id).toSet();
+        _postSourceIds[source] = ids;
+        for (final change in snapshot.docChanges) {
+          if (change.type == DocumentChangeType.removed) {
+            if (!_postSourceIds.values.any(
+              (set) => set.contains(change.doc.id),
+            )) {
+              _posts.removeWhere((post) => post.id == change.doc.id);
+            }
+            continue;
+          }
+          final data = change.doc.data();
+          if (data == null) continue;
+          final post = _postFromMap(change.doc.id, data);
+          if (post == null) continue;
+          final index = _posts.indexWhere((item) => item.id == post.id);
+          if (index == -1) {
+            _posts.add(post);
+          } else {
+            post.offers.addAll(_posts[index].offers);
+            _posts[index] = post;
+          }
+          _watchOffers(post);
+          _watchPostMessages(post.id, _uid!);
+        }
+        notifyListeners();
+      }),
+    );
+  }
+
+  void _watchOffers(RecyclablePost post) {
+    if (_offerSubscriptions.containsKey(post.id)) return;
+    final uid = _uid;
+    if (uid == null) return;
+    Query<Map<String, dynamic>> query = _db
+        .collection('posts')
+        .doc(post.id)
+        .collection('offers');
+    if (post.householdUsername != _currentUsername) {
+      query = query.where('providerUid', isEqualTo: uid);
+    }
+    _offerSubscriptions[post.id] = query.snapshots().listen((snapshot) {
+      post.offers
+        ..clear()
+        ..addAll(
+          snapshot.docs
+              .map((doc) => _offerFromMap(doc.id, post.id, doc.data()))
+              .whereType<PriceOffer>(),
+        );
+      notifyListeners();
+    });
+  }
+
+  String get _currentUsername => _username;
+
+  void _watchPostMessages(String postId, String uid) {
+    if (_messageSubscriptions.containsKey(postId)) return;
+    final ref = _db
+        .collection('conversations')
+        .doc(postId)
+        .collection('messages');
+    final subscriptions =
+        <StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>[];
+    void onSnapshot(
+      String direction,
+      QuerySnapshot<Map<String, dynamic>> snapshot,
+    ) {
+      final postMessages = <PostMessage>[];
+      for (final doc in snapshot.docs) {
+        final data = doc.data();
+        postMessages.add(
+          PostMessage(
+            id: doc.id,
+            postId: postId,
+            fromUsername: (data['fromUsername'] as String?) ?? '',
+            fromName: (data['fromName'] as String?) ?? '',
+            toUsername: (data['toUsername'] as String?) ?? '',
+            text: (data['text'] as String?) ?? '',
+            sentAt: _date(data['sentAt']),
+          ),
+        );
+      }
+      final sides = _messageSnapshots.putIfAbsent(postId, () => {});
+      sides[direction] = postMessages;
+      _messages.removeWhere(
+        (message) =>
+            message.postId == postId &&
+            (message.fromUsername == _currentUsername ||
+                message.toUsername == _currentUsername),
+      );
+      for (final side in sides.values) {
+        _messages.addAll(side);
+      }
+      notifyListeners();
+    }
+
+    subscriptions.add(
+      ref
+          .where('fromUid', isEqualTo: uid)
+          .snapshots()
+          .listen((snapshot) => onSnapshot('from', snapshot)),
+    );
+    subscriptions.add(
+      ref
+          .where('toUid', isEqualTo: uid)
+          .snapshots()
+          .listen((snapshot) => onSnapshot('to', snapshot)),
+    );
+    _messageSubscriptions[postId] = subscriptions;
+  }
+
+  void _replaceNotifications(QuerySnapshot<Map<String, dynamic>> snapshot) {
+    _notifications
+      ..clear()
+      ..addAll(
+        snapshot.docs.map((doc) {
+          final data = doc.data();
+          final notification = AppNotification(
+            id: doc.id,
+            toUsername: (data['toUsername'] as String?) ?? '',
+            message: (data['message'] as String?) ?? '',
+            postId: data['postId'] as String?,
+            sentAt: _date(data['sentAt']),
+          );
+          notification.read = data['read'] == true;
+          return notification;
+        }),
+      );
+    notifyListeners();
+  }
+
+  void _stopRealtimeListeners() {
+    for (final subscription in _postSubscriptions) {
+      unawaited(subscription.cancel());
+    }
+    _postSubscriptions.clear();
+    for (final subscription in _offerSubscriptions.values) {
+      unawaited(subscription.cancel());
+    }
+    _offerSubscriptions.clear();
+    for (final subscriptions in _messageSubscriptions.values) {
+      for (final subscription in subscriptions) {
+        unawaited(subscription.cancel());
+      }
+    }
+    _messageSubscriptions.clear();
+    _messageSnapshots.clear();
+    unawaited(_notificationSubscription?.cancel() ?? Future<void>.value());
+    _notificationSubscription = null;
+    _postSourceIds.clear();
+  }
+
+  @override
+  void dispose() {
+    _stopRealtimeListeners();
+    super.dispose();
   }
 
   Future<void> _savePost(RecyclablePost post) async {
@@ -567,37 +783,6 @@ class PostStore extends ChangeNotifier {
 
   DateTime? _date(dynamic value) => value is Timestamp ? value.toDate() : null;
 
-  Future<void> _loadPostMessages(String postId, String uid) async {
-    final ref = _db
-        .collection('conversations')
-        .doc(postId)
-        .collection('messages');
-    final snapshots = await Future.wait([
-      ref.where('fromUid', isEqualTo: uid).get(),
-      ref.where('toUid', isEqualTo: uid).get(),
-    ]);
-    final docs = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
-    for (final snapshot in snapshots) {
-      for (final doc in snapshot.docs) {
-        docs[doc.id] = doc;
-      }
-    }
-    for (final doc in docs.values) {
-      final data = doc.data();
-      _messages.add(
-        PostMessage(
-          id: doc.id,
-          postId: postId,
-          fromUsername: (data['fromUsername'] as String?) ?? '',
-          fromName: (data['fromName'] as String?) ?? '',
-          toUsername: (data['toUsername'] as String?) ?? '',
-          text: (data['text'] as String?) ?? '',
-          sentAt: _date(data['sentAt']),
-        ),
-      );
-    }
-  }
-
   Future<void> _loadSuki(String uid) async {
     final snapshot = await _db
         .collection('favorites')
@@ -616,25 +801,6 @@ class PostStore extends ChangeNotifier {
           addedAt: _date(data['addedAt']),
         ),
       );
-    }
-  }
-
-  Future<void> _loadNotifications(String uid) async {
-    final snapshot = await _db
-        .collection('notifications')
-        .where('toUid', isEqualTo: uid)
-        .get();
-    for (final doc in snapshot.docs) {
-      final data = doc.data();
-      final notification = AppNotification(
-        id: doc.id,
-        toUsername: (data['toUsername'] as String?) ?? '',
-        message: (data['message'] as String?) ?? '',
-        postId: data['postId'] as String?,
-        sentAt: _date(data['sentAt']),
-      );
-      notification.read = data['read'] == true;
-      _notifications.add(notification);
     }
   }
 
