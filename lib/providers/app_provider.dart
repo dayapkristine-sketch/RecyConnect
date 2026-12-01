@@ -272,9 +272,18 @@ class AppProvider extends ChangeNotifier {
     _adminUsersSubscription = FirebaseService.watchUsersForAdmin().listen((
       loaded,
     ) {
+      final canonicalIds = loaded
+          .map((user) => user.firebaseUid ?? user.username)
+          .toSet();
+      final legacyUsers = users
+          .where(
+            (user) => !canonicalIds.contains(user.firebaseUid ?? user.username),
+          )
+          .toList();
       users
         ..clear()
-        ..addAll(loaded);
+        ..addAll(loaded)
+        ..addAll(legacyUsers);
       notifyListeners();
     });
   }

@@ -186,9 +186,10 @@ lastActive: server timestamp             timestamp
 | `reports` | User reports and moderation records | Reporter and administrators |
 
 The source of truth for Firestore rules is [firestore.rules](firestore.rules).
-The singular `user` collection is not used by the application. If an admin
-profile was manually created in `user`, recreate or move it to `users` with the
-correct Firebase Auth UID.
+New registrations use `users`. The admin directory also reads the legacy
+singular `user` collection so existing records remain visible during migration;
+new writes and account-management updates continue to use `users`. Move legacy
+documents to `users` with the correct Firebase Auth UID when convenient.
 
 ## Uploaded images and documents
 

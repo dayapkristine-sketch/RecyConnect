@@ -39,6 +39,13 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Read-only compatibility for records created by the earlier app version.
+    // New profiles must use /users/{firebaseAuthUid}.
+    match /user/{uid} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
     match /posts/{postId} {
       allow read: if signedIn() &&
         (resource.data.status == 'posted' ||

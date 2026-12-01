@@ -226,8 +226,20 @@ class FirebaseService {
   }
 
   static Future<List<AppUser>> loadUsersForAdmin() async {
-    final snapshot = await db.collection('users').get();
-    return snapshot.docs.map(_appUserFromDoc).toList();
+    final snapshots = await Future.wait([
+      db.collection('users').get(),
+      // Keep older deployments visible while their records are migrated to
+      // the canonical `users` collection.
+      db.collection('user').get(),
+    ]);
+    final byUid = <String, AppUser>{};
+    for (final snapshot in snapshots) {
+      for (final doc in snapshot.docs) {
+        final user = _appUserFromDoc(doc);
+        byUid[user.firebaseUid ?? doc.id] = user;
+      }
+    }
+    return byUid.values.toList();
   }
 
   /// Streams user changes so the admin approval list stays current while open.
@@ -243,7 +255,7 @@ class FirebaseService {
   ) {
     final data = doc.data();
     return AppUser(
-      firebaseUid: doc.id,
+      firebaseUid: (data['uid'] as String?) ?? doc.id,
       fullName: (data['fullName'] as String?) ?? 'RecyConnect user',
       username: (data['username'] as String?) ?? doc.id,
       password: '',
