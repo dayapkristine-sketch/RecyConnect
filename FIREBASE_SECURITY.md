@@ -27,8 +27,12 @@ be enabled in the Firebase Console before testing document uploads.
 - The household owner UID is immutable after post creation, preventing a
   provider offer/status update from taking ownership of a post.
 - Providers can create offers only for open posts.
+- Offer creation is restricted to approved collector and junk-shop accounts;
+  provider identity fields cannot be rewritten after creation.
 - Messages are readable only by their participants.
 - Notifications are readable only by their recipient.
+- Recipients can change only a notification's `read` field; message, sender,
+  recipient, and post identity are immutable.
 - Direct conversation membership is stored in `directConversations`; only its
   two authenticated members can read it or its durable message records.
 - Reports are visible to the reporter and administrators.
