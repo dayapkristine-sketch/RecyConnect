@@ -12,7 +12,10 @@ The current `firestore.rules` denies unmatched paths. Its intended policy
 includes:
 
 - Owners can read their own profile; administrators can manage profiles.
-- Approved collectors and junk shops are readable as a provider directory.
+- Approved collectors and junk shops are readable by approved signed-in
+  members for the provider directory.
+- User creation is limited to household/provider roles with an initial
+  `pending` status.
 - Users cannot update their own role, status, or `emailVerified` fields after
   profile creation.
 - Providers can create offers for posted requests when their profile role and
@@ -21,7 +24,11 @@ includes:
   in an accepted post conversation.
 - Notifications are readable by the recipient; the recipient can update only
   `read`.
-- Reports are intended to be visible to the reporter and administrators.
+- Reports are visible to the reporter and administrators. Admin updates are
+  limited to moderation status, note, and update timestamp.
+- Ratings are readable by approved members, writable by the reviewer under
+  their own UID, and deletable by administrators. Rating values and comment
+  length are validated by the rules.
 - Activity logs are readable by admins and may be created by a signed-in actor
   for their own UID.
 
@@ -31,21 +38,19 @@ and test rules in a non-production environment first.
 
 ## Important security and correctness caveats
 
-### New-profile approval is not enforced by the current create rule
+### Rules in the repository are not proof of deployed rules
 
-`firestore.rules` allows a user to create their own `users/{uid}` document if
-the requested role is not `admin`, but the create condition does not require
-`status == pending` or constrain the other submitted fields. The app itself
-creates profiles as pending, but a client-side flow is not a security
-boundary. Harden the rule to validate allowed roles and fields and require
-the initial status to be pending before using this as an approval control.
+The checked-in rules restrict initial account status and validate rating and
+report writes. They still need emulator/rules testing and a separately
+authorized deployment. Do not assume the live Firebase project uses this
+version.
 
 ### The UI's approximate location is not field-level protection
 
 `PostStore` writes exact `latitude`, `longitude`, phone, address, and other
 post fields into a `posts/{postId}` document. The Firestore read rule allows
-any signed-in user to read a post while its status is `posted`; Firestore does
-not redact selected fields for that reader. Although the request-details UI
+approved signed-in members to read a post while its status is `posted`;
+Firestore does not redact selected fields for that reader. Although the request-details UI
 rounds/masks the pin before acceptance, a client authorized to read the
 document receives the full record. Protect exact pickup/contact details with a
 data model or server-mediated design that does not return those fields until
@@ -61,11 +66,11 @@ allowed state transitions before relying on this rule.
 
 ### In-memory data and account deletion
 
-Ratings, reports, profile edits, material categories, measurement units,
-cancellation reasons, and failed-login lock state are not currently durable
-Firebase records through their UI workflows. Admin deletion removes a Firestore
-profile only; it does not delete the Firebase Auth identity or Storage files.
-Treat these as incomplete and do not promise cross-device persistence.
+Material categories, measurement units, cancellation reasons, and failed-login
+lock state are not currently durable Firebase records through their UI
+workflows. Admin deletion removes a Firestore profile only; it does not delete
+the Firebase Auth identity or Storage files. Treat these as incomplete and do
+not promise cross-device persistence.
 
 ### Other limits
 
@@ -137,7 +142,7 @@ release signing key before any public/production distribution.
 
 ## Testing and verification
 
-### Actual local validation for this documentation task
+### Actual local validation for the current change set
 
 Executed against the current working tree with Flutter 3.47.9 stable and Dart
 3.13.7:
@@ -145,19 +150,21 @@ Executed against the current working tree with Flutter 3.47.9 stable and Dart
 | Command | Result |
 | --- | --- |
 | `flutter analyze` | Passed — “No issues found!” |
-| `flutter test` | Passed — all 3 widget tests passed. |
-| `flutter build apk --release` | Passed — built `build/app/outputs/flutter-apk/app-release.apk` (60.0 MB). |
+| `flutter test` | Passed — all 4 tests passed (3 widget tests and 1 rating-identity unit test). |
+| `flutter build apk --release` | Passed — built `build/app/outputs/flutter-apk/app-release.apk` (60.1 MB). |
+| `firebase emulators:exec --only firestore --project demo-recyconnect "echo firestore-rules-loaded"` | Passed — Firestore Emulator loaded the checked-in rules. This confirms rule parsing/startup, not the authorization behavior of each rule. |
 
-The tests in `test/widget_test.dart` cover initial app/theme-toggle rendering.
-They do not test Firebase Auth, Firestore rules, Storage uploads, multi-user
-workflow, offline behavior, or map integration.
+The tests in `test/widget_test.dart` cover initial app/theme-toggle rendering
+and UID-based rating lookup behavior. They do not test Firebase Auth, Firestore
+rule authorization outcomes, Storage uploads, multi-user workflows, offline
+behavior, or map integration.
 The successful APK build emitted a Kotlin Gradle Plugin compatibility warning
 for `file_picker`, `firebase_auth`, and `package_info_plus`; monitor and update
 those plugins as Flutter's Kotlin Gradle migration progresses.
 
-No Firebase Emulator or production Firebase integration test was run as part
-of this documentation work. The APK was built locally but not installed or
-deployed; no web deployment was performed. The separate `pit_demo/`
+The Firestore Emulator was used only to load/parse the rules; no production
+Firebase data or rules were accessed or changed. The APK was built locally but
+not installed or deployed; no web deployment was performed. The separate `pit_demo/`
 containerized exercise has its own run instructions; it was not run here.
 
 ### Recommended demo checklist

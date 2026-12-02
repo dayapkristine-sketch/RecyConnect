@@ -21,7 +21,7 @@ The app's Firebase project is selected in
 | Household | Register, submit identity documents, create and track pickup posts, review provider offers, message the accepted provider, and manage saved contacts. |
 | Collector | Register for approval, browse posted material requests, send an offer, manage accepted work, and communicate with the household. |
 | Junk-shop owner | Use the provider workflow and submit a business permit during registration. |
-| Administrator | Review user profiles/documents, approve or reject registrations, suspend/reactivate accounts, change roles, review the in-app reports/ratings state, and inspect activity logs. |
+| Administrator | Review user profiles/documents, approve or reject registrations, suspend/reactivate accounts, change roles, review and resolve reports, moderate ratings, and inspect activity logs. |
 
 Roles and account states are declared in
 [`lib/models/user_model.dart`](../lib/models/user_model.dart): `household`,
@@ -36,15 +36,12 @@ Roles and account states are declared in
   document metadata and uploads.
 - Pickup posts, provider offers, offer decisions, conversation messages,
   message photos, notifications, saved Suki contacts, and activity-log records.
+- Profile edits and photos, provider-directory loading, ratings, and reports.
 - Admin role/status changes on the Firestore profile.
 - Post/offer/message/notification snapshots while a signed-in user is active.
 
-### UI/state exists but is currently local or incomplete
+### Remaining local or incomplete state
 
-- Ratings and user reports are held in `AppProvider` memory; this app code does
-  not write them to the Firestore `reports` collection or any rating collection.
-- Profile edits update the in-memory `AppUser`; the Firestore profile update
-  method exists in `FirebaseService` but the edit-profile flow does not call it.
 - Admin material-category, measurement-unit, and cancellation-reason changes
   are in memory and do not synchronize as configuration.
 - Failed-login counters and temporary lock timestamps are app-state fields;

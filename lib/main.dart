@@ -186,6 +186,7 @@ class _SessionGateState extends State<_SessionGate> {
     final app = context.read<AppProvider>();
     final store = context.read<PostStore>();
     final message = await app.restoreFirebaseSession();
+    final loadErrors = <String>[];
     if (app.currentUser != null) {
       await store.loadForCurrentUser();
       if (app.currentUser?.role == UserRole.admin) {
@@ -195,13 +196,25 @@ class _SessionGateState extends State<_SessionGate> {
         await app.loadUsersFromFirebase();
         await app.loadActivityLogs();
         app.startAdminUserSync();
+      } else if (app.currentUser?.role == UserRole.household) {
+        final directoryError = await app.loadProviderDirectoryFromFirebase();
+        if (directoryError != null) loadErrors.add(directoryError);
       }
+      final feedbackError = await app.loadFeedbackFromFirebase();
+      if (feedbackError != null) loadErrors.add(feedbackError);
     }
     if (!mounted) return;
     setState(() {
       _message = message;
       _loading = false;
     });
+    if (loadErrors.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(loadErrors.join('\n'))));
+      });
+    }
   }
 
   @override

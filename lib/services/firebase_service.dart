@@ -6,6 +6,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 
 import '../models/user_model.dart';
 import '../models/activity_log.dart';
+import '../models/feedback_model.dart';
 
 class FirebaseService {
   FirebaseService._();
@@ -126,6 +127,7 @@ class FirebaseService {
     }, SetOptions(merge: true));
 
     return AppUser(
+      firebaseUid: refreshedUser.uid,
       fullName:
           (profile['fullName'] as String?) ??
           refreshedUser.displayName ??
@@ -143,6 +145,7 @@ class FirebaseService {
       ),
       phone: (profile['phone'] as String?) ?? '',
       address: (profile['address'] as String?) ?? '',
+      profilePhotoUrl: profile['profilePhotoUrl'] as String?,
       status: AccountStatus.values.firstWhere(
         (value) => value.name == profile['status'],
         orElse: () => AccountStatus.pending,
@@ -179,6 +182,7 @@ class FirebaseService {
       ),
       phone: (data['phone'] as String?) ?? '',
       address: (data['address'] as String?) ?? '',
+      profilePhotoUrl: data['profilePhotoUrl'] as String?,
       status: AccountStatus.values.firstWhere(
         (value) => value.name == data['status'],
         orElse: () => AccountStatus.pending,
@@ -245,12 +249,13 @@ class FirebaseService {
     }).toList();
   }
 
-  static Future<void> updateProfile({
+  static Future<String?> updateProfile({
     required String uid,
     String? fullName,
     String? phone,
     String? address,
     Uint8List? profilePhoto,
+    String profilePhotoExtension = 'jpg',
   }) async {
     final values = <String, dynamic>{
       'fullName': ?fullName,
@@ -258,7 +263,213 @@ class FirebaseService {
       'address': ?address,
       'updatedAt': FieldValue.serverTimestamp(),
     };
+    String? photoUrl;
+    if (profilePhoto != null) {
+      if (profilePhoto.length >= 5 * 1024 * 1024) {
+        throw ArgumentError('Profile photos must be smaller than 5 MiB.');
+      }
+      final extension = profilePhotoExtension.toLowerCase();
+      final contentType = switch (extension) {
+        'jpg' || 'jpeg' => 'image/jpeg',
+        'png' => 'image/png',
+        'gif' => 'image/gif',
+        'webp' => 'image/webp',
+        _ => throw ArgumentError('Choose a JPG, PNG, GIF, or WEBP image.'),
+      };
+      final ref = storage.ref('users/$uid/profile/profile_image');
+      await ref.putData(
+        profilePhoto,
+        SettableMetadata(contentType: contentType),
+      );
+      photoUrl = await ref.getDownloadURL();
+      values['profilePhotoPath'] = ref.fullPath;
+      values['profilePhotoUrl'] = photoUrl;
+    }
     await db.collection('users').doc(uid).set(values, SetOptions(merge: true));
+    return photoUrl;
+  }
+
+  static Future<List<AppUser>> loadApprovedProviders() async {
+    final snapshot = await db
+        .collection('users')
+        .where('role', whereIn: ['collector', 'junkShop'])
+        .where('status', isEqualTo: AccountStatus.approved.name)
+        .get();
+    return snapshot.docs.map(_appUserFromDoc).toList();
+  }
+
+  static Future<List<Rating>> loadRatings() async {
+    final snapshot = await db.collectionGroup('ratings').get();
+    return snapshot.docs.map((doc) {
+      final data = doc.data();
+      final targetUid = doc.reference.parent.parent?.id;
+      if (targetUid == null) {
+        throw FormatException('Rating ${doc.id} has an invalid document path.');
+      }
+      final fromUid = (data['fromUid'] as String?) ?? doc.id;
+      final toUid = (data['toUid'] as String?) ?? targetUid;
+      return Rating(
+        firebaseId: doc.id,
+        from: _feedbackUser(data, 'from', fromUid),
+        to: _feedbackUser(data, 'to', toUid),
+        stars: (data['stars'] as num?)?.toInt() ?? 0,
+        comment: (data['comment'] as String?) ?? '',
+        createdAt: _timestampDate(data['createdAt']) ?? DateTime.now(),
+      );
+    }).toList();
+  }
+
+  static Future<List<UserReport>> loadReports({
+    required String reporterUid,
+    required bool forAdmin,
+  }) async {
+    final query = forAdmin
+        ? db.collection('reports')
+        : db.collection('reports').where('reporterUid', isEqualTo: reporterUid);
+    final snapshot = await query.get();
+    final reports = snapshot.docs.map((doc) {
+      final data = doc.data();
+      final statusName = data['status'] as String? ?? 'open';
+      return UserReport(
+        firebaseId: doc.id,
+        reporter: _feedbackUser(
+          data,
+          'reporter',
+          (data['reporterUid'] as String?) ?? '',
+        ),
+        reported: _feedbackUser(
+          data,
+          'reported',
+          (data['reportedUid'] as String?) ?? '',
+        ),
+        reason: (data['reason'] as String?) ?? 'Other',
+        details: (data['details'] as String?) ?? '',
+        status: ReportStatus.values.firstWhere(
+          (value) => value.name == statusName,
+          orElse: () => ReportStatus.open,
+        ),
+        adminNote: data['adminNote'] as String?,
+        createdAt: _timestampDate(data['createdAt']) ?? DateTime.now(),
+      );
+    }).toList();
+    reports.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return reports;
+  }
+
+  static Future<void> saveRating({
+    required AppUser from,
+    required AppUser to,
+    required int stars,
+    required String comment,
+  }) async {
+    final fromUid = auth.currentUser?.uid;
+    final toUid = to.firebaseUid;
+    if (fromUid == null || toUid == null || fromUid == toUid) {
+      throw StateError(
+        'A valid signed-in user and rating target are required.',
+      );
+    }
+    await db
+        .collection('users')
+        .doc(toUid)
+        .collection('ratings')
+        .doc(fromUid)
+        .set({
+          'fromUid': fromUid,
+          'fromName': from.fullName,
+          'fromUsername': from.username,
+          'fromRole': from.role.name,
+          'toUid': toUid,
+          'toName': to.fullName,
+          'toUsername': to.username,
+          'toRole': to.role.name,
+          'stars': stars,
+          'comment': comment,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+  }
+
+  static Future<void> deleteRating(Rating rating) async {
+    final fromUid = rating.from.firebaseUid;
+    final toUid = rating.to.firebaseUid;
+    if (fromUid == null || toUid == null) {
+      throw StateError('The rating is missing its account identifiers.');
+    }
+    await db
+        .collection('users')
+        .doc(toUid)
+        .collection('ratings')
+        .doc(fromUid)
+        .delete();
+  }
+
+  static Future<String> createReport(UserReport report) async {
+    final reporterUid = auth.currentUser?.uid;
+    final reportedUid = report.reported.firebaseUid;
+    if (reporterUid == null ||
+        reportedUid == null ||
+        reporterUid == reportedUid) {
+      throw StateError('A valid signed-in reporter and target are required.');
+    }
+    final reporterReports = await db
+        .collection('reports')
+        .where('reporterUid', isEqualTo: reporterUid)
+        .get();
+    final hasOpenReport = reporterReports.docs.any((doc) {
+      final data = doc.data();
+      return data['reportedUid'] == reportedUid &&
+          data['status'] == ReportStatus.open.name;
+    });
+    if (hasOpenReport) throw const DuplicateReportException();
+
+    final ref = db.collection('reports').doc();
+    await ref.set({
+      'reporterUid': reporterUid,
+      'reporterName': report.reporter.fullName,
+      'reporterUsername': report.reporter.username,
+      'reporterRole': report.reporter.role.name,
+      'reportedUid': reportedUid,
+      'reportedName': report.reported.fullName,
+      'reportedUsername': report.reported.username,
+      'reportedRole': report.reported.role.name,
+      'reason': report.reason,
+      'details': report.details,
+      'status': ReportStatus.open.name,
+      'adminNote': null,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+    return ref.id;
+  }
+
+  static Future<void> updateReportStatus({
+    required String reportId,
+    required ReportStatus status,
+    required String? adminNote,
+  }) async {
+    await db.collection('reports').doc(reportId).update({
+      'status': status.name,
+      'adminNote': adminNote,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  static AppUser _feedbackUser(
+    Map<String, dynamic> data,
+    String prefix,
+    String uid,
+  ) {
+    final roleName = data['${prefix}Role'] as String?;
+    return AppUser(
+      firebaseUid: uid,
+      fullName: (data['${prefix}Name'] as String?) ?? 'RecyConnect user',
+      username: (data['${prefix}Username'] as String?) ?? uid,
+      password: '',
+      role: UserRole.values.firstWhere(
+        (value) => value.name == roleName,
+        orElse: () => UserRole.household,
+      ),
+      status: AccountStatus.approved,
+    );
   }
 
   static Future<List<AppUser>> loadUsersForAdmin() async {
@@ -306,6 +517,7 @@ class FirebaseService {
       ),
       phone: (data['phone'] as String?) ?? '',
       address: (data['address'] as String?) ?? '',
+      profilePhotoUrl: data['profilePhotoUrl'] as String?,
       status: AccountStatus.values.firstWhere(
         (value) => value.name == data['status'],
         orElse: () => AccountStatus.pending,
@@ -394,4 +606,8 @@ class FirebaseService {
       sizeBytes: (data['${key}DocumentSize'] as num?)?.toInt(),
     );
   }
+}
+
+class DuplicateReportException implements Exception {
+  const DuplicateReportException();
 }

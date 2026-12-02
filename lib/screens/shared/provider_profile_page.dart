@@ -34,10 +34,12 @@ class ProviderCard extends StatelessWidget {
               CircleAvatar(
                 radius: 24,
                 backgroundColor: AppTheme.softGreen(context),
-                child: Icon(
-                  roleIcon(user.role),
-                  color: AppTheme.brand(context),
-                ),
+                backgroundImage: user.profilePhotoUrl == null
+                    ? null
+                    : NetworkImage(user.profilePhotoUrl!),
+                child: user.profilePhotoUrl == null
+                    ? Icon(roleIcon(user.role), color: AppTheme.brand(context))
+                    : null,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -335,7 +337,15 @@ class ProviderProfilePage extends StatelessWidget {
                                       confirmLabel: 'Remove',
                                       danger: true,
                                     );
-                                    if (ok) app.deleteRating(r);
+                                    if (ok) {
+                                      final error = await app.deleteRating(r);
+                                      if (error != null && context.mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                              SnackBar(content: Text(error)),
+                                            );
+                                      }
+                                    }
                                   },
                                 ),
                             ],

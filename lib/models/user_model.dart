@@ -111,6 +111,7 @@ class AppUser {
     this.idBackDocument,
     this.permitDocument,
     this.profilePhoto,
+    this.profilePhotoUrl,
     this.status = AccountStatus.pending,
     this.rejectionReason,
     this.firebaseUid,
@@ -131,6 +132,7 @@ class AppUser {
   final UploadedDoc? idBackDocument;
   final UploadedDoc? permitDocument;
   Uint8List? profilePhoto;
+  String? profilePhotoUrl;
   final DateTime createdAt;
   AccountStatus status;
   String? rejectionReason;

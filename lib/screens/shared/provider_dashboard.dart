@@ -1284,11 +1284,16 @@ class _ProfileTab extends StatelessWidget {
               CircleAvatar(
                 radius: 42,
                 backgroundColor: AppTheme.softGreen(context),
-                child: Icon(
-                  isJunkShop ? Icons.store : Icons.person,
-                  size: 48,
-                  color: AppTheme.brand(context),
-                ),
+                backgroundImage: user?.profilePhotoUrl == null
+                    ? null
+                    : NetworkImage(user!.profilePhotoUrl!),
+                child: user?.profilePhotoUrl == null
+                    ? Icon(
+                        isJunkShop ? Icons.store : Icons.person,
+                        size: 48,
+                        color: AppTheme.brand(context),
+                      )
+                    : null,
               ),
               const SizedBox(height: 14),
               Text(
@@ -1401,7 +1406,28 @@ class _ProfileTab extends StatelessWidget {
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
-                  onPressed: () {
+                  onPressed: () async {
+                    final shouldLogout = await showDialog<bool>(
+                      context: context,
+                      builder: (dialogContext) => AlertDialog(
+                        title: const Text('Log out?'),
+                        content: const Text(
+                          'You can sign back in to continue coordinating collections.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () =>
+                                Navigator.pop(dialogContext, false),
+                            child: const Text('Cancel'),
+                          ),
+                          FilledButton(
+                            onPressed: () => Navigator.pop(dialogContext, true),
+                            child: const Text('Log out'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (shouldLogout != true || !context.mounted) return;
                     Navigator.pushAndRemoveUntil(
                       context,
                       MaterialPageRoute(

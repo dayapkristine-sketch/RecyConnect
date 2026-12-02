@@ -187,7 +187,13 @@ class _ReportsTabState extends State<_ReportsTab> {
                           confirmLabel: 'Dismiss',
                         ),
                       );
-                      if (note != null) app.dismissReport(r, note: note);
+                      if (note != null) {
+                        final error = await app.dismissReport(r, note: note);
+                        if (error != null && context.mounted) {
+                          ScaffoldMessenger.of(context)
+                              .showSnackBar(SnackBar(content: Text(error)));
+                        }
+                      }
                     },
                     child: const Text('Dismiss'),
                   ),
@@ -201,7 +207,13 @@ class _ReportsTabState extends State<_ReportsTab> {
                           confirmLabel: 'Resolve',
                         ),
                       );
-                      if (note != null) app.resolveReport(r, note: note);
+                      if (note != null) {
+                        final error = await app.resolveReport(r, note: note);
+                        if (error != null && context.mounted) {
+                          ScaffoldMessenger.of(context)
+                              .showSnackBar(SnackBar(content: Text(error)));
+                        }
+                      }
                     },
                     child: const Text('Resolve'),
                   ),
@@ -245,6 +257,7 @@ class _NoteDialogState extends State<_NoteDialog> {
       content: TextField(
         controller: _controller,
         maxLines: 3,
+        maxLength: 500,
         decoration: InputDecoration(hintText: widget.hint),
       ),
       actions: [

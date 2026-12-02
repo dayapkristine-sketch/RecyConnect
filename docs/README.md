@@ -13,7 +13,7 @@ persists a feature.
 2. [Architecture and Firebase data model](architecture-and-data.md) — startup,
    app layers, collections, fields, relationships, and Storage paths.
 3. [User workflows](workflows.md) — account creation, sign-in, posts, offers,
-   chats, notifications, and admin actions.
+   feedback/reports, profile edits, chats, notifications, and admin actions.
 4. [Security, deployment, testing, and limitations](security-deployment-testing.md)
    — rule behavior, important gaps, deploy/build commands, and actual local
    validation results.

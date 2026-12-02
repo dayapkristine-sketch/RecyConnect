@@ -102,6 +102,23 @@ in-app only; there is no checked-in FCM setup for operating-system push alerts.
 The saved-contact screen adds/removes entries in `favorites` and can notify a
 linked user when one is associated. Contact data is stored per owner UID.
 
+## Profile and feedback
+
+- Users edit their name, phone, and address in the profile screen. The app
+  saves these fields to `users/{uid}`. An optional image is uploaded to
+  `users/{uid}/profile/profile_image`; the profile stores its download URL.
+- On login or session restore, household accounts load approved collectors
+  and junk shops from Firestore. The directory uses persisted ratings to show
+  provider averages and review counts.
+- An approved member can submit a 1-5 star rating and an optional comment of
+  up to 200 characters. The record is stored at
+  `users/{providerUid}/ratings/{reviewerUid}`, so the same reviewer updates
+  their prior rating instead of creating another.
+- Users can submit a report about an approved provider with a reason and up
+  to 300 characters of details. The report is stored in `reports` and is
+  readable by its reporter and administrators. Administrators can resolve or
+  dismiss it with an optional note; those moderation changes are persisted.
+
 ## Administrator workflow
 
 - An administrator account must exist in Firebase Auth and have a matching
@@ -116,8 +133,9 @@ linked user when one is associated. Contact data is stored per owner UID.
   `activityLogs` while a Firebase user is signed in. Registration and Firebase
   login are not guaranteed to appear as durable events. The activity view
   requires device biometric unlock.
-- The admin reports/ratings UI operates on app-provider memory; it is not a
-  durable moderation queue across sessions or devices.
+- Reports and ratings are loaded from Firestore. Admin actions to resolve or
+  dismiss reports and remove ratings update Firestore; a report can include an
+  optional moderation note.
 - Material lists and cancellation reasons are configurable in current app
   state, not a shared Firebase configuration record.
 

@@ -122,6 +122,7 @@ class _RateSheetState extends State<_RateSheet> {
   final _comment = TextEditingController();
   int _stars = 0;
   bool _isUpdate = false;
+  bool _saving = false;
 
   static const _labels = [
     'Tap a star',
@@ -151,20 +152,28 @@ class _RateSheetState extends State<_RateSheet> {
     super.dispose();
   }
 
-  void _submit() {
+  Future<void> _submit() async {
+    if (_saving) return;
     final app = context.read<AppProvider>();
     final me = app.currentUser;
     if (me == null) return;
-    final error = app.submitRating(
+    setState(() => _saving = true);
+    final error = await app.submitRating(
       from: me,
       to: widget.provider,
       stars: _stars,
       comment: _comment.text,
     );
+    if (!mounted) return;
+    setState(() => _saving = false);
     final messenger = ScaffoldMessenger.of(context);
+    if (error != null) {
+      messenger.showSnackBar(SnackBar(content: Text(error)));
+      return;
+    }
     Navigator.pop(context);
     messenger.showSnackBar(
-      SnackBar(content: Text(error ?? 'Thanks! Your rating was saved.')),
+      const SnackBar(content: Text('Thanks! Your rating was saved.')),
     );
   }
 
@@ -226,11 +235,17 @@ class _RateSheetState extends State<_RateSheet> {
             ),
             const SizedBox(height: 8),
             FilledButton(
-              onPressed: _stars == 0 ? null : _submit,
+              onPressed: _stars == 0 || _saving ? null : _submit,
               style: FilledButton.styleFrom(
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
-              child: Text(_isUpdate ? 'Update rating' : 'Submit rating'),
+              child: Text(
+                _saving
+                    ? 'Saving...'
+                    : _isUpdate
+                    ? 'Update rating'
+                    : 'Submit rating',
+              ),
             ),
           ],
         ),
@@ -263,6 +278,7 @@ class _ReportSheetState extends State<_ReportSheet> {
   final _details = TextEditingController();
   String _reason = reportReasons.first;
   String? _error;
+  bool _saving = false;
 
   @override
   void dispose() {
@@ -270,7 +286,8 @@ class _ReportSheetState extends State<_ReportSheet> {
     super.dispose();
   }
 
-  void _submit() {
+  Future<void> _submit() async {
+    if (_saving) return;
     if (_reason == 'Other' && _details.text.trim().length < 10) {
       setState(
         () => _error = 'Please describe the problem (at least 10 characters).',
@@ -280,14 +297,19 @@ class _ReportSheetState extends State<_ReportSheet> {
     final app = context.read<AppProvider>();
     final me = app.currentUser;
     if (me == null) return;
-    final error = app.submitReport(
+    setState(() => _saving = true);
+    final error = await app.submitReport(
       reporter: me,
       reported: widget.provider,
       reason: _reason,
       details: _details.text,
     );
+    if (!mounted) return;
     if (error != null) {
-      setState(() => _error = error);
+      setState(() {
+        _error = error;
+        _saving = false;
+      });
       return;
     }
     final messenger = ScaffoldMessenger.of(context);
@@ -357,14 +379,20 @@ class _ReportSheetState extends State<_ReportSheet> {
                 ),
               ),
             FilledButton.icon(
-              onPressed: _submit,
-              icon: const Icon(Icons.send),
+              onPressed: _saving ? null : _submit,
+              icon: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.send),
               style: FilledButton.styleFrom(
                 backgroundColor: Colors.red,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
-              label: const Text('Submit report'),
+              label: Text(_saving ? 'Sending...' : 'Submit report'),
             ),
           ],
         ),

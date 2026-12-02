@@ -16,6 +16,13 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == uid;
     }
 
+    function isApprovedMember() {
+      return signedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'approved' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in
+          ['household', 'collector', 'junkShop', 'admin'];
+    }
+
     function isApprovedProvider() {
       return signedIn() &&
         (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'collector' ||
@@ -27,16 +34,64 @@ service cloud.firestore {
       // Approved provider directory entries are readable so households can
       // notify every collector and junkshop when a post is created.
       allow read: if isOwner(uid) || isAdmin() ||
-        (resource.data.status == 'approved' &&
+        (isApprovedMember() &&
+         resource.data.status == 'approved' &&
          (resource.data.role == 'collector' || resource.data.role == 'junkShop'));
-      allow create: if isOwner(uid) && request.resource.data.role != 'admin';
+      allow create: if isOwner(uid) &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.role in ['household', 'collector', 'junkShop'] &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.emailVerified == false;
       // Role, approval status, and verification flags must be server/admin controlled.
       allow update: if isAdmin() ||
         (isOwner(uid) &&
          request.resource.data.role == resource.data.role &&
          request.resource.data.status == resource.data.status &&
-         request.resource.data.emailVerified == resource.data.emailVerified);
+         request.resource.data.emailVerified == resource.data.emailVerified &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+           'fullName', 'phone', 'address', 'profilePhotoPath',
+           'profilePhotoUrl', 'updatedAt', 'lastActive', 'documentsSubmitted',
+           'idFrontDocumentName', 'idBackDocumentName', 'permitDocumentName',
+           'idFrontDocumentPath', 'idBackDocumentPath', 'permitDocumentPath',
+           'idFrontDocumentUrl', 'idBackDocumentUrl', 'permitDocumentUrl',
+           'idFrontDocumentSize', 'idBackDocumentSize', 'permitDocumentSize'
+         ]));
       allow delete: if isAdmin();
+
+      match /ratings/{raterUid} {
+        allow read: if isApprovedMember() || isAdmin();
+        allow create, update: if isApprovedMember() &&
+          raterUid == request.auth.uid &&
+          uid != request.auth.uid &&
+          get(/databases/$(database)/documents/users/$(uid)).data.status == 'approved' &&
+          get(/databases/$(database)/documents/users/$(uid)).data.role in
+            ['collector', 'junkShop'] &&
+          request.resource.data.fromName ==
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.fullName &&
+          request.resource.data.fromUsername ==
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.username &&
+          request.resource.data.fromRole ==
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role &&
+          request.resource.data.toName ==
+            get(/databases/$(database)/documents/users/$(uid)).data.fullName &&
+          request.resource.data.toUsername ==
+            get(/databases/$(database)/documents/users/$(uid)).data.username &&
+          request.resource.data.toRole ==
+            get(/databases/$(database)/documents/users/$(uid)).data.role &&
+          request.resource.data.keys().hasOnly([
+            'fromUid', 'fromName', 'fromUsername', 'fromRole',
+            'toUid', 'toName', 'toUsername', 'toRole',
+            'stars', 'comment', 'createdAt'
+          ]) &&
+          request.resource.data.fromUid == request.auth.uid &&
+          request.resource.data.toUid == uid &&
+          request.resource.data.stars is int &&
+          request.resource.data.stars >= 1 &&
+          request.resource.data.stars <= 5 &&
+          request.resource.data.comment is string &&
+          request.resource.data.comment.size() <= 200;
+        allow delete: if isAdmin();
+      }
     }
 
     // Read-only compatibility for records created by the earlier app version.
@@ -47,12 +102,14 @@ service cloud.firestore {
     }
 
     match /posts/{postId} {
-      allow read: if signedIn() &&
-        (resource.data.status == 'posted' ||
-         resource.data.householdUid == request.auth.uid ||
-         resource.data.acceptedProviderUid == request.auth.uid ||
-         isAdmin());
-      allow create: if signedIn() && request.resource.data.householdUid == request.auth.uid;
+      allow read: if isAdmin() ||
+        (isApprovedMember() &&
+         (resource.data.status == 'posted' ||
+          resource.data.householdUid == request.auth.uid ||
+          resource.data.acceptedProviderUid == request.auth.uid));
+      allow create: if isApprovedMember() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'household' &&
+        request.resource.data.householdUid == request.auth.uid;
       allow update: if isAdmin() ||
         (signedIn() &&
          request.resource.data.householdUid == resource.data.householdUid &&
@@ -128,10 +185,46 @@ service cloud.firestore {
     }
 
     match /reports/{reportId} {
-      allow create: if signedIn() && request.resource.data.reporterUid == request.auth.uid;
+      allow create: if isApprovedMember() &&
+        request.resource.data.keys().hasOnly([
+          'reporterUid', 'reporterName', 'reporterUsername', 'reporterRole',
+          'reportedUid', 'reportedName', 'reportedUsername', 'reportedRole',
+          'reason', 'details', 'status', 'adminNote', 'createdAt'
+        ]) &&
+        request.resource.data.reporterUid == request.auth.uid &&
+        request.resource.data.reportedUid is string &&
+        request.resource.data.reportedUid != request.auth.uid &&
+        get(/databases/$(database)/documents/users/$(request.resource.data.reportedUid)).data.status == 'approved' &&
+        get(/databases/$(database)/documents/users/$(request.resource.data.reportedUid)).data.role in
+          ['collector', 'junkShop'] &&
+        request.resource.data.reporterName ==
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.fullName &&
+        request.resource.data.reporterUsername ==
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.username &&
+        request.resource.data.reporterRole ==
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role &&
+        request.resource.data.reportedName ==
+          get(/databases/$(database)/documents/users/$(request.resource.data.reportedUid)).data.fullName &&
+        request.resource.data.reportedUsername ==
+          get(/databases/$(database)/documents/users/$(request.resource.data.reportedUid)).data.username &&
+        request.resource.data.reportedRole ==
+          get(/databases/$(database)/documents/users/$(request.resource.data.reportedUid)).data.role &&
+        request.resource.data.reason is string &&
+        request.resource.data.reason.size() <= 80 &&
+        request.resource.data.details is string &&
+        request.resource.data.details.size() <= 300 &&
+        request.resource.data.status == 'open' &&
+        request.resource.data.adminNote == null;
       allow read: if isAdmin() ||
         (signedIn() && resource.data.reporterUid == request.auth.uid);
-      allow update: if isAdmin();
+      allow update: if isAdmin() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'adminNote', 'updatedAt'
+        ]) &&
+        request.resource.data.status in ['resolved', 'dismissed'] &&
+        (request.resource.data.adminNote == null ||
+         (request.resource.data.adminNote is string &&
+          request.resource.data.adminNote.size() <= 500));
       allow delete: if isAdmin();
     }
 

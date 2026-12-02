@@ -9,9 +9,9 @@
 > parties can coordinate using in-app messaging. Firebase Authentication
 > handles accounts, Firestore stores the main marketplace records, and
 > Firebase Storage holds uploaded documents and photos. Administrators review
-> account registration and manage account status. Some screens—especially
-> reports, ratings, and profile editing—are currently local-only and are
-> identified as future completion work rather than cross-device features.
+> account registration and manage account status. Profile edits, ratings, and
+> reports are saved to Firebase. App configuration such as material categories
+> and cancellation reasons remains local to the current app session.
 
 ## Suggested demo sequence
 
@@ -22,9 +22,10 @@
 5. Sign in as a provider, browse the request, and send an offer.
 6. Return as household, accept the offer, then show the accepted chat.
 7. Show in-app notifications and activity log.
-8. State the two important scope boundaries: exact post fields currently reach
-   signed-in clients under the existing read rule, and local-only features do
-   not synchronize.
+8. Explain the current security limitation: full posted-request documents,
+   including exact pickup coordinates and contact fields, are readable by
+   approved signed-in members under the current rule. The UI's approximate
+   map pin is not field-level protection.
 9. If the assessment asks for distributed database behavior, run the separate
    [`pit_demo/`](../pit_demo/README.md) instead of describing Firebase as a
    PostgreSQL multi-node system.
@@ -59,9 +60,9 @@ status before opening the role dashboard.
 ### Why is administrator approval needed?
 
 It is the app's intended identity/business review step before provider or
-household workflows. However, the current Firestore user-create rule does not
-enforce an initial `pending` status, so that rule needs hardening before
-approval is relied on as a security boundary.
+household workflows. The checked-in Firestore create rule restricts new
+profiles to household/provider roles and requires an initial `pending` status.
+Confirm that the live Firebase project has this rules version deployed.
 
 ### Where are messages and photos stored?
 
@@ -83,17 +84,16 @@ operations are fully offline or guaranteed to synchronize without testing.
 ### How is pickup privacy handled?
 
 The interface displays an approximate map point before offer acceptance. But
-the post document contains the exact coordinates and is readable to signed-in
-users while posted under the current rule. So the UI currently masks display,
-not the underlying Firestore fields; this requires a data/rule design
+the post document contains the exact coordinates and is readable to approved
+signed-in users while posted under the current rule. So the UI masks the
+display, not the underlying Firestore fields; this requires a data/rule design
 improvement.
 
 ### Which features are saved across devices?
 
-Posts, offers, messages, notifications, favorites, and activity-log records
-have Firestore persistence. Ratings, reports, profile edits, admin category
-settings, and temporary login-lock state currently do not persist through
-their UI workflows.
+Posts, offers, messages, notifications, favorites, ratings, reports, profile
+edits, and activity-log records have Firebase persistence. Admin category
+settings and temporary login-lock state remain local-only.
 
 ### What does biometric authentication do?
 
@@ -119,13 +119,14 @@ containers, fragments, replicated reference data, a coordinator query, and a
 ### What did the automated tests verify?
 
 On the current checkout, `flutter analyze` passed and `flutter test` passed all
-three widget tests. Those tests cover initial UI/theme-toggle behavior, not
+three widget tests plus a UID-based rating lookup test. These tests cover
+initial UI/theme-toggle behavior and in-memory identity matching, not
 Firebase integration, security rules, or end-to-end marketplace workflows.
 
 ## Suggested honest closing
 
 > The current prototype demonstrates the core account, post, offer, and
-> messaging flow. The next engineering work is to harden the Firestore rules,
-> protect exact pickup information at the data boundary, persist the currently
-> local-only profile/report/rating features, and add Firebase integration and
-> security-rule tests.
+> messaging flow. The next engineering work is to protect exact pickup
+> information at the data boundary, synchronize admin configuration, and add
+> Firebase integration and security-rule tests. The checked-in rules must also
+> be tested and deployed separately from app builds.

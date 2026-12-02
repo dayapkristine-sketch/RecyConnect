@@ -87,7 +87,8 @@ conversation path. Firestore stores only secure download references.
 - View accepted jobs and collection history.
 - Contact households through protected in-app messaging.
 - Save regular contacts and receive notifications.
-- Edit profile information (currently in-memory) and sign out of Firebase.
+- Edit profile details and profile photos, saved to the Firebase profile and
+  Storage.
 
 ### Administrator
 
@@ -99,8 +100,8 @@ conversation path. Firestore stores only secure download references.
   Storage files.
 - Clear app-state lock indicators; the active Firebase login flow does not
   implement durable server-side account lockouts.
-- Review reports and ratings currently held in app state; these records are
-  not persisted to Firestore by the current UI flows.
+- Review persisted user reports, resolve or dismiss them with an optional
+  moderation note, and remove inappropriate ratings.
 - View dashboard activity and account statistics.
 - Configure visible material categories and cancellation reasons in the app
   state.
@@ -196,6 +197,7 @@ lastActive: server timestamp             timestamp
 | Collection | Purpose | Main access rule |
 | --- | --- | --- |
 | `users` | Profiles, roles, status, contact details | Users see own profile; approved provider directory entries are readable; admins manage profiles |
+| `users/{uid}/ratings` | One rating per reviewer/provider pair | Approved signed-in members can read; reviewer creates/updates; admins delete |
 | `posts` | Household recyclable pickup requests | Authenticated users see permitted posts |
 | `posts/{postId}/offers` | Collector and junk-shop offers | Household owner, offer owner, or admin |
 | `directConversations/{id}` | Durable direct-chat membership and last update | Conversation participants |
@@ -203,15 +205,16 @@ lastActive: server timestamp             timestamp
 | `notifications` | User-specific notifications | Recipient or admin actions |
 | `activityLogs` | Append-only security and administrative activity records | Admin reads; signed-in actor creates only their own record |
 | `favorites` | Suki / regular contacts | Owner or administrator |
-| `reports` | User reports and moderation records | Reporter and administrators |
+| `reports` | User reports and moderation records | Reporter reads own reports; administrators review/update |
 
 The source of truth for Firestore rules is [firestore.rules](firestore.rules).
 New registrations use `users`. The admin directory also reads the legacy
 singular `user` collection so existing records remain visible during migration;
 new writes and account-management updates continue to use `users`. Move legacy
 documents to `users` with the correct Firebase Auth UID when convenient.
-The app's rating and report screens do not currently write rating/report
-records to Firestore even though rules include a `reports` path.
+Ratings and reports are stored in Firestore. Ratings are nested under the
+reviewed provider's profile; report records are stored in the `reports`
+collection.
 
 ## Uploaded images and documents
 
@@ -289,9 +292,8 @@ continued Storage access, even though a no-cost usage quota may still apply.
   requires Email/Password Authentication and the reset email template/provider
   to be enabled in the Firebase Console; users are told to check spam.
 - Users cannot update their own role or approval status after profile creation.
-  However, the current user-create rule does not require the initial status to
-  be `pending`; harden that rule before relying on administrator approval as a
-  security boundary.
+  The user-create rule permits only household/provider roles and requires the
+  initial status to be `pending`.
 - Users cannot self-register as administrators.
 - Firestore rules deny all unmatched paths by default.
 - Profiles are keyed by Firebase UID rather than a user-entered username.
@@ -300,10 +302,10 @@ continued Storage access, even though a no-cost usage quota may still apply.
 - Every new household post attempts to create notifications for approved
   collector and junk-shop profiles; the provider dashboards also receive posts
   through a Firestore real-time listener.
-- Firestore rules define reporter/admin access for `reports`, but the current
-  report workflow is in-memory and does not create Firestore report records.
+- Ratings and reports are persisted and have ownership/admin rules. The
+  checked-in rules are not proof that the same rules are deployed to Firebase.
 - The UI displays an approximate pickup point before acceptance, but the
-  Firestore rule permits signed-in users to read the full posted document,
+  Firestore rule permits approved signed-in users to read the full posted document,
   including exact coordinates and contact fields. The UI mask is not
   field-level data protection.
 - Household identity can be displayed anonymously before offer acceptance.
@@ -385,10 +387,9 @@ to the configured Firebase project when the device has internet access.
 
 Yes, installed copies using the same Firebase project can share Firebase
 Authentication accounts and records the app persists to Firestore: user
-profiles as written by registration/admin flows, posts, offers, messages,
-notifications, favorites, and activity-log records. Reports, ratings, profile
-edits, and admin material/cancellation settings are not currently persisted by
-their UI workflows and therefore should not be described as synchronized.
+profiles and profile edits, posts, offers, messages, notifications, favorites,
+ratings, reports, and activity-log records. Admin material/cancellation
+settings and temporary login-lock state remain local-only.
 
 Before distributing the APK, confirm that the Firebase project is configured,
 Email/Password Authentication is enabled, the Firestore database exists,
@@ -404,9 +405,8 @@ Before sharing a release with testers, verify:
 1. A new user can register and receive an email verification message.
 2. An administrator can approve the account and the approved user can sign in.
 3. Household, collector, junk-shop, and administrator role restrictions work.
-4. Posts, offers, messages, notifications, favorites, and activity-log records
-   appear in Firestore; explain that reports, ratings, and profile edits are
-   not currently persisted by their app flows.
+4. Posts, offers, messages, notifications, favorites, ratings, reports,
+   profile edits, and activity-log records appear in Firestore/Storage.
 5. Logout clears the session, and biometric verification offers password
    fallback when biometrics are unavailable or cancelled.
 6. The app behaves safely with Wi-Fi disabled and then reconnects.

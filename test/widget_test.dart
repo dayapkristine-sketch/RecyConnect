@@ -1,5 +1,7 @@
 import 'package:application_recyconnect/main.dart';
 import 'package:application_recyconnect/providers/app_provider.dart';
+import 'package:application_recyconnect/models/feedback_model.dart';
+import 'package:application_recyconnect/models/user_model.dart';
 import 'package:application_recyconnect/widgets/theme_toggle.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -54,5 +56,51 @@ void main() {
 
     expect(find.text('Light mode'), findsOneWidget);
     expect(find.byType(TextButton), findsOneWidget);
+  });
+
+  test('rating lookups match Firebase-loaded profiles by UID', () {
+    final app = AppProvider();
+    final reviewer = AppUser(
+      firebaseUid: 'household-uid',
+      fullName: 'Household',
+      username: 'household',
+      password: '',
+      role: UserRole.household,
+      status: AccountStatus.approved,
+    );
+    final provider = AppUser(
+      firebaseUid: 'collector-uid',
+      fullName: 'Collector',
+      username: 'collector',
+      password: '',
+      role: UserRole.collector,
+      status: AccountStatus.approved,
+    );
+    final rating = Rating(
+      from: reviewer,
+      to: provider,
+      stars: 5,
+      comment: 'Reliable',
+    );
+    app.ratings.add(rating);
+
+    final loadedReviewer = AppUser(
+      firebaseUid: reviewer.firebaseUid,
+      fullName: reviewer.fullName,
+      username: reviewer.username,
+      password: '',
+      role: reviewer.role,
+    );
+    final loadedProvider = AppUser(
+      firebaseUid: provider.firebaseUid,
+      fullName: provider.fullName,
+      username: provider.username,
+      password: '',
+      role: provider.role,
+    );
+
+    expect(app.ratingBy(loadedReviewer, loadedProvider), same(rating));
+    expect(app.ratingCount(loadedProvider), 1);
+    app.dispose();
   });
 }

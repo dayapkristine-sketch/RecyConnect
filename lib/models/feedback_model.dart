@@ -16,10 +16,13 @@ class Rating {
     required this.to,
     required this.stars,
     this.comment = '',
-  }) : createdAt = DateTime.now();
+    this.firebaseId,
+    DateTime? createdAt,
+  }) : createdAt = createdAt ?? DateTime.now();
 
   final AppUser from;
   final AppUser to;
+  final String? firebaseId;
   int stars;
   String comment;
   DateTime createdAt;
@@ -47,13 +50,18 @@ class UserReport {
     required this.reported,
     required this.reason,
     this.details = '',
-  }) : createdAt = DateTime.now();
+    this.firebaseId,
+    this.status = ReportStatus.open,
+    this.adminNote,
+    DateTime? createdAt,
+  }) : createdAt = createdAt ?? DateTime.now();
 
   final AppUser reporter;
   final AppUser reported;
   final String reason;
   final String details;
+  String? firebaseId;
   final DateTime createdAt;
-  ReportStatus status = ReportStatus.open;
+  ReportStatus status;
   String? adminNote;
 }

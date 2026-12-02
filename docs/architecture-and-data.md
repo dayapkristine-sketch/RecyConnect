@@ -51,6 +51,7 @@ creates these fields:
 | `emailVerified` | Initially `false`; Firebase Auth's verification state is checked separately at sign-in |
 | `role`, `status`, `idType` | Enum names such as `household`, `pending`, `nationalId` |
 | `phone`, `address` | Contact/address fields |
+| `profilePhotoPath`, `profilePhotoUrl` | Optional uploaded profile-photo references |
 | `createdAt`, `lastActive` | Server timestamps |
 | `failedLoginAttempts` | Initial value `0`; current app lock logic is not durably updated |
 | `documentsSubmitted` | Set false before uploads and true after upload flow completes |
@@ -60,10 +61,10 @@ creates these fields:
 | `idFrontDocumentUrl`, `idBackDocumentUrl`, `permitDocumentUrl` | Download references returned by Firebase Storage |
 | `idFrontDocumentSize`, `idBackDocumentSize`, `permitDocumentSize` | Byte counts |
 
-Sign-in updates `lastActive`. Profile edits currently do **not** call the
-Firestore update method, despite `FirebaseService.updateProfile` being
-defined. Admin updates can set `status`, `rejectionReason`, and `role`, along
-with `updatedAt`.
+Sign-in updates `lastActive`. Profile edits save `fullName`, `phone`, and
+`address` to Firestore; an optional profile photo is uploaded to Storage and
+its path and download URL are saved on the profile. Admin updates can set
+`status`, `rejectionReason`, and `role`, along with `updatedAt`.
 
 The legacy singular `user/{uid}` collection is read-only compatibility for
 admin listing; new accounts use `users`.
@@ -130,13 +131,22 @@ App-created activity records have `actorUid`, `type`, `message`, and
 `createdAt`. The admin loads the newest 200 records. The activity screen is
 gated by device biometrics in the UI.
 
-### Collections not currently persisted by the app
+### `users/{providerUid}/ratings/{reviewerUid}`
 
-The rules declare access for `reports`, but the checked-in app report workflow
-only updates lists in `AppProvider`; it does not write report documents.
-Likewise, rating records are held in app memory and no ratings collection is
-written by the current app. Do not treat the matching UI or security rule as
-evidence of synchronized records.
+Each reviewer has one rating document per provider, so submitting again
+updates that review rather than creating a duplicate. Fields: `fromUid`,
+`fromName`, `fromUsername`, `fromRole`, `toUid`, `toName`, `toUsername`,
+`toRole`, `stars` (1-5), `comment` (up to 200 characters), and `createdAt`.
+Approved members can read ratings; reviewers create or update their own;
+administrators can delete ratings.
+
+### `reports/{reportId}`
+
+Fields: `reporterUid`, `reporterName`, `reporterUsername`, `reporterRole`,
+`reportedUid`, `reportedName`, `reportedUsername`, `reportedRole`, `reason`,
+`details` (up to 300 characters), `status` (`open`, `resolved`, or
+`dismissed`), `adminNote`, and timestamps. The reporter can read their own
+reports; administrators can review and update moderation status.
 
 ## Relationships
 
@@ -150,6 +160,8 @@ erDiagram
     USER ||--o{ NOTIFICATION : receives
     USER ||--o{ FAVORITE : owns
     USER ||--o{ ACTIVITY_LOG : acts
+    USER ||--o{ RATING : writes
+    USER ||--o{ REPORT : files
 ```
 
 These are logical relationships represented by UID/string fields and document
@@ -164,6 +176,7 @@ download URL and path in Firestore.
 | Content | Path used by code |
 | --- | --- |
 | Registration ID front/back and junk-shop permit | `users/{uid}/verification/{key}_{microseconds}.{ext}` |
+| Profile photo | `users/{uid}/profile/profile_image` |
 | Post photo | `posts/{householdUid}/{postId}/photo.jpg` |
 | Post/direct chat photo | `messages/{postId-or-directConversationId}/{messageId}.jpg` |
 

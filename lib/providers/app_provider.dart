@@ -282,6 +282,50 @@ class AppProvider extends ChangeNotifier {
     }
   }
 
+  Future<String?> loadProviderDirectoryFromFirebase() async {
+    try {
+      final loaded = await FirebaseService.loadApprovedProviders();
+      final nonProviders = users
+          .where(
+            (user) =>
+                user.role != UserRole.collector &&
+                user.role != UserRole.junkShop,
+          )
+          .toList();
+      users
+        ..clear()
+        ..addAll(nonProviders)
+        ..addAll(loaded);
+      notifyListeners();
+      return null;
+    } catch (error) {
+      return 'Could not load approved providers from Firebase: $error';
+    }
+  }
+
+  Future<String?> loadFeedbackFromFirebase() async {
+    final user = currentUser;
+    final uid = user?.firebaseUid;
+    if (user == null || uid == null) return 'No Firebase user is signed in.';
+    try {
+      final loadedRatings = await FirebaseService.loadRatings();
+      final loadedReports = await FirebaseService.loadReports(
+        reporterUid: uid,
+        forAdmin: user.role == UserRole.admin,
+      );
+      ratings
+        ..clear()
+        ..addAll(loadedRatings);
+      reports
+        ..clear()
+        ..addAll(loadedReports);
+      notifyListeners();
+      return null;
+    } catch (error) {
+      return 'Could not load ratings and reports from Firebase: $error';
+    }
+  }
+
   void startAdminUserSync() {
     _adminUsersSubscription?.cancel();
     _adminUsersSubscription = FirebaseService.watchUsersForAdmin().listen((
@@ -553,144 +597,247 @@ class AppProvider extends ChangeNotifier {
     return null;
   }
 
-  String? updateProfile({
+  Future<String?> updateProfile({
     required String fullName,
     required String phone,
     required String address,
     Uint8List? profilePhoto,
-  }) {
+    String profilePhotoExtension = 'jpg',
+  }) async {
     final user = currentUser;
     if (user == null) return 'No signed-in user.';
     if (fullName.trim().length < 2) return 'Enter your full name.';
     if (phone.trim().isEmpty) return 'Enter a phone number.';
     if (address.trim().isEmpty) return 'Enter an address.';
-    user.fullName = fullName.trim();
-    user.phone = phone.trim();
-    user.address = address.trim();
-    if (profilePhoto != null) user.profilePhoto = profilePhoto;
-    _log(LogType.settings, '${user.username} updated their profile');
-    notifyListeners();
-    return null;
+    final uid = user.firebaseUid;
+    if (uid == null) return 'Your Firebase account is not available.';
+    return _saveProfile(
+      user: user,
+      uid: uid,
+      fullName: fullName,
+      phone: phone,
+      address: address,
+      profilePhoto: profilePhoto,
+      profilePhotoExtension: profilePhotoExtension,
+    );
+  }
+
+  Future<String?> _saveProfile({
+    required AppUser user,
+    required String uid,
+    required String fullName,
+    required String phone,
+    required String address,
+    Uint8List? profilePhoto,
+    required String profilePhotoExtension,
+  }) async {
+    try {
+      final photoUrl = await FirebaseService.updateProfile(
+        uid: uid,
+        fullName: fullName.trim(),
+        phone: phone.trim(),
+        address: address.trim(),
+        profilePhoto: profilePhoto,
+        profilePhotoExtension: profilePhotoExtension,
+      );
+      user.fullName = fullName.trim();
+      user.phone = phone.trim();
+      user.address = address.trim();
+      if (profilePhoto != null) {
+        user.profilePhoto = profilePhoto;
+        user.profilePhotoUrl = photoUrl;
+      }
+      _log(LogType.settings, '${user.username} updated their profile');
+      notifyListeners();
+      return null;
+    } catch (error) {
+      return 'Could not save your profile to Firebase: $error';
+    }
+  }
+
+  bool _sameUser(AppUser first, AppUser second) {
+    final firstUid = first.firebaseUid;
+    final secondUid = second.firebaseUid;
+    if (firstUid != null && secondUid != null) return firstUid == secondUid;
+    return identical(first, second);
   }
 
   List<Rating> ratingsFor(AppUser user) {
-    final list = ratings.where((r) => r.to == user).toList();
+    final list = ratings.where((r) => _sameUser(r.to, user)).toList();
     list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return list;
   }
 
-  int ratingCount(AppUser user) => ratings.where((r) => r.to == user).length;
+  int ratingCount(AppUser user) =>
+      ratings.where((r) => _sameUser(r.to, user)).length;
 
   double averageRating(AppUser user) {
-    final list = ratings.where((r) => r.to == user).toList();
+    final list = ratings.where((r) => _sameUser(r.to, user)).toList();
     if (list.isEmpty) return 0;
     final total = list.fold<int>(0, (sum, r) => sum + r.stars);
     return total / list.length;
   }
 
   Rating? ratingBy(AppUser from, AppUser to) {
-    for (final r in ratings) {
-      if (r.from == from && r.to == to) return r;
+    for (final rating in ratings) {
+      if (_sameUser(rating.from, from) && _sameUser(rating.to, to)) {
+        return rating;
+      }
     }
     return null;
   }
 
   /// One rating per person per user. Rating again updates the old one.
-  String? submitRating({
+  Future<String?> submitRating({
     required AppUser from,
     required AppUser to,
     required int stars,
     String comment = '',
-  }) {
-    if (from == to) return 'You cannot rate yourself.';
+  }) async {
+    if (_sameUser(from, to)) return 'You cannot rate yourself.';
     if (stars < 1 || stars > 5) return 'Please select a star rating.';
-    final existing = ratingBy(from, to);
-    if (existing != null) {
-      existing.stars = stars;
-      existing.comment = comment.trim();
-      existing.createdAt = DateTime.now();
-      _log(
-        LogType.rating,
-        '${from.fullName} updated a rating for ${to.fullName} ($stars stars)',
-      );
-    } else {
-      ratings.add(
-        Rating(from: from, to: to, stars: stars, comment: comment.trim()),
-      );
-      _log(
-        LogType.rating,
-        '${from.fullName} rated ${to.fullName} ($stars stars)',
-      );
+    if (from.firebaseUid == null || to.firebaseUid == null) {
+      return 'The account details needed to save this rating are unavailable.';
     }
-    notifyListeners();
-    return null;
+    final existing = ratingBy(from, to);
+    try {
+      await FirebaseService.saveRating(
+        from: from,
+        to: to,
+        stars: stars,
+        comment: comment.trim(),
+      );
+      if (existing != null) {
+        existing.stars = stars;
+        existing.comment = comment.trim();
+        existing.createdAt = DateTime.now();
+        _log(
+          LogType.rating,
+          '${from.fullName} updated a rating for ${to.fullName} ($stars stars)',
+        );
+      } else {
+        ratings.add(
+          Rating(
+            firebaseId: from.firebaseUid,
+            from: from,
+            to: to,
+            stars: stars,
+            comment: comment.trim(),
+          ),
+        );
+        _log(
+          LogType.rating,
+          '${from.fullName} rated ${to.fullName} ($stars stars)',
+        );
+      }
+      notifyListeners();
+      return null;
+    } catch (error) {
+      return 'Could not save your rating to Firebase: $error';
+    }
   }
 
-  void deleteRating(Rating rating) {
-    ratings.remove(rating);
-    _log(
-      LogType.rating,
-      'Removed a rating of ${rating.to.fullName} by ${rating.from.fullName}',
-    );
-    notifyListeners();
+  Future<String?> deleteRating(Rating rating) async {
+    try {
+      await FirebaseService.deleteRating(rating);
+      ratings.remove(rating);
+      _log(
+        LogType.rating,
+        'Removed a rating of ${rating.to.fullName} by ${rating.from.fullName}',
+      );
+      notifyListeners();
+      return null;
+    } catch (error) {
+      return 'Could not delete the rating from Firebase: $error';
+    }
   }
 
   // ---------------- Reports ----------------
 
   List<UserReport> reportsBy(AppUser user) =>
-      reports.where((r) => r.reporter == user).toList();
+      reports.where((r) => _sameUser(r.reporter, user)).toList();
 
   int get openReportCount =>
       reports.where((r) => r.status == ReportStatus.open).length;
 
-  String? submitReport({
+  Future<String?> submitReport({
     required AppUser reporter,
     required AppUser reported,
     required String reason,
     String details = '',
-  }) {
-    if (reporter == reported) return 'You cannot report yourself.';
+  }) async {
+    if (_sameUser(reporter, reported)) return 'You cannot report yourself.';
     final duplicate = reports.any(
-      (r) =>
-          r.reporter == reporter &&
-          r.reported == reported &&
-          r.status == ReportStatus.open,
+      (report) =>
+          _sameUser(report.reporter, reporter) &&
+          _sameUser(report.reported, reported) &&
+          report.status == ReportStatus.open,
     );
     if (duplicate) return 'You already have an open report for this user.';
-    reports.add(
-      UserReport(
-        reporter: reporter,
-        reported: reported,
-        reason: reason,
-        details: details.trim(),
-      ),
+    final report = UserReport(
+      reporter: reporter,
+      reported: reported,
+      reason: reason,
+      details: details.trim(),
     );
-    _log(
-      LogType.report,
-      '${reporter.fullName} reported ${reported.fullName}: $reason',
-    );
-    notifyListeners();
-    return null;
+    try {
+      report.firebaseId = await FirebaseService.createReport(report);
+      reports.add(report);
+      _log(
+        LogType.report,
+        '${reporter.fullName} reported ${reported.fullName}: $reason',
+      );
+      notifyListeners();
+      return null;
+    } on DuplicateReportException {
+      return 'You already have an open report for this user.';
+    } catch (error) {
+      return 'Could not send your report to Firebase: $error';
+    }
   }
 
-  void resolveReport(UserReport report, {String note = ''}) {
-    report.status = ReportStatus.resolved;
-    report.adminNote = note.trim().isEmpty ? null : note.trim();
-    _log(
-      LogType.reportReview,
-      'Resolved report against ${report.reported.fullName} (${report.reason})',
-    );
-    notifyListeners();
-  }
+  Future<String?> resolveReport(UserReport report, {String note = ''}) =>
+      _updateReport(
+        report,
+        status: ReportStatus.resolved,
+        note: note,
+        action: 'Resolved',
+      );
 
-  void dismissReport(UserReport report, {String note = ''}) {
-    report.status = ReportStatus.dismissed;
-    report.adminNote = note.trim().isEmpty ? null : note.trim();
-    _log(
-      LogType.reportReview,
-      'Dismissed report against ${report.reported.fullName} (${report.reason})',
-    );
-    notifyListeners();
+  Future<String?> dismissReport(UserReport report, {String note = ''}) =>
+      _updateReport(
+        report,
+        status: ReportStatus.dismissed,
+        note: note,
+        action: 'Dismissed',
+      );
+
+  Future<String?> _updateReport(
+    UserReport report, {
+    required ReportStatus status,
+    required String note,
+    required String action,
+  }) async {
+    final reportId = report.firebaseId;
+    if (reportId == null) return 'This report is missing its Firebase ID.';
+    final adminNote = note.trim().isEmpty ? null : note.trim();
+    try {
+      await FirebaseService.updateReportStatus(
+        reportId: reportId,
+        status: status,
+        adminNote: adminNote,
+      );
+      report.status = status;
+      report.adminNote = adminNote;
+      _log(
+        LogType.reportReview,
+        '$action report against ${report.reported.fullName} (${report.reason})',
+      );
+      notifyListeners();
+      return null;
+    } catch (error) {
+      return 'Could not update the report in Firebase: $error';
+    }
   }
 
   void logout() {
@@ -699,6 +846,10 @@ class AppProvider extends ChangeNotifier {
     final u = currentUser;
     if (u != null) _log(LogType.login, '${u.fullName} logged out');
     currentUser = null;
+    users.clear();
+    logs.clear();
+    ratings.clear();
+    reports.clear();
     notifyListeners();
   }
 

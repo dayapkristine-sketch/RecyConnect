@@ -90,6 +90,20 @@ class _LoginPageState extends State<LoginPage> {
       if (!mounted) return;
       app.startAdminUserSync();
     }
+    if (user.role == UserRole.household) {
+      final directoryError = await app.loadProviderDirectoryFromFirebase();
+      if (!mounted) return;
+      if (directoryError != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(directoryError)));
+      }
+    }
+    final feedbackError = await app.loadFeedbackFromFirebase();
+    if (!mounted) return;
+    if (feedbackError != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(feedbackError)));
+    }
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
         builder: (_) {

@@ -20,6 +20,8 @@ class _EditProfilePageState extends State<EditProfilePage> {
   late final TextEditingController _phone;
   late final TextEditingController _address;
   Uint8List? _photo;
+  String _photoExtension = 'jpg';
+  bool _saving = false;
 
   @override
   void initState() {
@@ -39,14 +41,19 @@ class _EditProfilePageState extends State<EditProfilePage> {
     super.dispose();
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_saving) return;
     if (!_formKey.currentState!.validate()) return;
-    final error = context.read<AppProvider>().updateProfile(
+    setState(() => _saving = true);
+    final error = await context.read<AppProvider>().updateProfile(
       fullName: _name.text,
       phone: _phone.text,
       address: _address.text,
       profilePhoto: _photo,
+      profilePhotoExtension: _photoExtension,
     );
+    if (!mounted) return;
+    setState(() => _saving = false);
     if (error != null) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(error)));
@@ -72,10 +79,27 @@ class _EditProfilePageState extends State<EditProfilePage> {
                 children: [
                   CircleAvatar(
                     radius: 46,
-                    backgroundImage: _photo == null
-                        ? null
-                        : MemoryImage(_photo!),
-                    child: _photo == null
+                    backgroundImage: _photo != null
+                        ? MemoryImage(_photo!)
+                        : context
+                                  .read<AppProvider>()
+                                  .currentUser
+                                  ?.profilePhotoUrl !=
+                              null
+                        ? NetworkImage(
+                            context
+                                .read<AppProvider>()
+                                .currentUser!
+                                .profilePhotoUrl!,
+                          )
+                        : null,
+                    child:
+                        _photo == null &&
+                            context
+                                    .read<AppProvider>()
+                                    .currentUser
+                                    ?.profilePhotoUrl ==
+                                null
                         ? const Icon(Icons.person, size: 46)
                         : null,
                   ),
@@ -90,7 +114,12 @@ class _EditProfilePageState extends State<EditProfilePage> {
                         );
                         final bytes = result?.files.single.bytes;
                         if (bytes != null && mounted) {
-                          setState(() => _photo = bytes);
+                          setState(() {
+                            _photo = bytes;
+                            _photoExtension =
+                                result!.files.single.extension?.toLowerCase() ??
+                                'jpg';
+                          });
                         }
                       },
                       icon: const Icon(Icons.camera_alt_outlined, size: 18),
@@ -145,9 +174,15 @@ class _EditProfilePageState extends State<EditProfilePage> {
             ),
             const SizedBox(height: 24),
             FilledButton.icon(
-              onPressed: _save,
-              icon: const Icon(Icons.save_outlined),
-              label: const Text('Save changes'),
+              onPressed: _saving ? null : _save,
+              icon: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.save_outlined),
+              label: Text(_saving ? 'Saving...' : 'Save changes'),
             ),
           ],
         ),
