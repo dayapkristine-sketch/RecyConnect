@@ -65,11 +65,8 @@ class AdminUserDetailPage extends StatelessWidget {
                   _row(
                     Icons.security_outlined,
                     'Security status',
-                    user.isLocked
-                        ? 'Temporarily locked until ${user.lockedUntil}'
-                        : user.failedLoginAttempts > 0
-                        ? '${user.failedLoginAttempts} failed login attempt(s)'
-                        : 'No active flags',
+                    'Firebase Authentication throttles repeated sign-in '
+                        'attempts. Account status: ${user.status.name}.',
                   ),
                   _row(Icons.phone_outlined, 'Contact', user.phone),
                   _row(Icons.location_on_outlined, 'Address', user.address),
@@ -145,15 +142,6 @@ class AdminUserDetailPage extends StatelessWidget {
           ),
 
           const SectionHeader('Actions'),
-          if (user.isLocked || user.failedLoginAttempts > 0)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: OutlinedButton.icon(
-                onPressed: () => app.clearSecurityLock(user),
-                icon: const Icon(Icons.lock_open_outlined),
-                label: const Text('Clear temporary security lock'),
-              ),
-            ),
           if (!user.hasRequiredDocuments &&
               (user.status == AccountStatus.pending ||
                   user.status == AccountStatus.rejected))

@@ -38,14 +38,16 @@ Roles and account states are declared in
   message photos, notifications, saved Suki contacts, and activity-log records.
 - Profile edits and photos, provider-directory loading, ratings, and reports.
 - Admin role/status changes on the Firestore profile.
+- Admin material categories, measurement units, and cancellation reasons in
+  shared Firestore configuration.
+- Android FCM token registration and a Firestore-triggered Cloud Function
+  sender are implemented in source; production pushes require deployment.
+- New posts keep exact pickup/contact details in a restricted private
+  subdocument; existing legacy posts require explicit household migration.
 - Post/offer/message/notification snapshots while a signed-in user is active.
 
 ### Remaining local or incomplete state
 
-- Admin material-category, measurement-unit, and cancellation-reason changes
-  are in memory and do not synchronize as configuration.
-- Failed-login counters and temporary lock timestamps are app-state fields;
-  they are not implemented as durable, server-enforced account lockouts.
 - A user deletion removes the Firestore profile through the current app flow;
   it does not delete the Firebase Authentication account or associated Storage
   objects.
@@ -55,11 +57,12 @@ for security-rule gaps and deployment caveats.
 
 ## Scope and limitations
 
-The root application is a client-side Flutter app that talks directly to
-Firebase Authentication, Cloud Firestore, and Firebase Storage. The repository
-does not contain a separate application server or Firebase Cloud Functions.
-Notifications are in-app Firestore documents; Firebase Cloud Messaging (device
-push) is not configured in the inspected source.
+The Flutter client talks directly to Firebase Authentication, Cloud Firestore,
+and Firebase Storage. A small TypeScript Cloud Function sends generic Android
+FCM pushes when in-app notification documents are created. It is not a general
+application API or a replacement for the direct Firebase client architecture.
+The function and rules must still be deployed to the intended project before
+production push delivery or pickup-data protection is active.
 
 Maps use `flutter_map`, OpenStreetMap tile URLs, `latlong2`, and `geolocator`.
 The app can display the map and cached tiles, but this is not a full offline
@@ -78,6 +81,8 @@ flowchart LR
     Providers --> Auth[Firebase Authentication]
     Providers --> Firestore[(Cloud Firestore)]
     Providers --> Storage[(Firebase Storage)]
+    Firestore --> Functions[Cloud Function]
+    Functions --> FCM[Android push notifications]
     Screens --> Maps[OpenStreetMap tiles and device location]
     Maps --> Cache[Local map-tile cache]
     Prefs[SharedPreferences: theme] --> Screens
@@ -93,8 +98,10 @@ selects the dashboard by role. See
 
 The project is written in Dart using Flutter. State is shared with the
 `provider` package. Firebase integration uses `firebase_core`,
-`firebase_auth`, `cloud_firestore`, and `firebase_storage`; the related source
-is in `lib/services/` and `lib/providers/`.
+`firebase_auth`, `cloud_firestore`, `firebase_storage`, `firebase_messaging`,
+and `flutter_local_notifications`; the related source is in `lib/services/`
+and `lib/providers/`. The notification sender uses TypeScript, Node.js 20,
+`firebase-admin`, and `firebase-functions` under `functions/`.
 
 Other declared packages include `local_auth` for OS biometric prompts,
 `file_picker` and `image_picker` for file selection, `flutter_map`,
@@ -124,6 +131,7 @@ lib/
     post_store.dart         Firestore posts, offers, messages, notifications, favorites
   services/
     firebase_service.dart   Authentication, profiles, admin, logs, Storage uploads
+    push_notification_service.dart  Android FCM registration and local alerts
     biometric_service.dart  Device biometric prompt
   screens/
     auth/                   Login, registration, verification, logout
@@ -139,6 +147,7 @@ android/, ios/, web/, ...   Flutter platform projects
 firestore.rules             Firestore access policy
 storage.rules               Storage access policy
 firebase.json               Firebase CLI rules and Hosting configuration
+functions/src/index.ts      Firestore-triggered Android push sender
 pit_demo/                   Separate PostgreSQL distributed-database exercise
 ```
 

@@ -9,9 +9,10 @@
 > parties can coordinate using in-app messaging. Firebase Authentication
 > handles accounts, Firestore stores the main marketplace records, and
 > Firebase Storage holds uploaded documents and photos. Administrators review
-> account registration and manage account status. Profile edits, ratings, and
-> reports are saved to Firebase. App configuration such as material categories
-> and cancellation reasons remains local to the current app session.
+> account registration and manage account status. Profile edits, ratings,
+> reports, and admin configuration are saved to Firebase. Exact pickup/contact
+> details are separated from the public post, and Android push delivery is
+> handled by a Cloud Function once deployed.
 
 ## Suggested demo sequence
 
@@ -22,11 +23,12 @@
 5. Sign in as a provider, browse the request, and send an offer.
 6. Return as household, accept the offer, then show the accepted chat.
 7. Show in-app notifications and activity log.
-8. Explain the current security limitation: full posted-request documents,
-   including exact pickup coordinates and contact fields, are readable by
-   approved signed-in members under the current rule. The UI's approximate
-   map pin is not field-level protection.
-9. If the assessment asks for distributed database behavior, run the separate
+8. Explain that new posts expose only approximate pickup points to providers;
+   exact details are available to the household and the accepted provider.
+   Existing legacy posts require the household's explicit migration action.
+9. Show Android push source configuration, while being clear that push is not
+   active in production until the Function is deployed.
+10. If the assessment asks for distributed database behavior, run the separate
    [`pit_demo/`](../pit_demo/README.md) instead of describing Firebase as a
    PostgreSQL multi-node system.
 
@@ -72,8 +74,10 @@ Firebase Storage and referenced by URL.
 
 ### Does the app send phone push notifications?
 
-No FCM setup was found. It creates in-app Firestore notification records that
-appear when the app is running and subscribed.
+Android FCM registration and a Firestore-triggered Cloud Function are
+implemented in source. The app also keeps in-app Firestore notification
+records. The push sender is not active in production until the Function is
+deployed and the Firebase project is configured.
 
 ### Is the app an offline-first system?
 
@@ -83,17 +87,18 @@ operations are fully offline or guaranteed to synchronize without testing.
 
 ### How is pickup privacy handled?
 
-The interface displays an approximate map point before offer acceptance. But
-the post document contains the exact coordinates and is readable to approved
-signed-in users while posted under the current rule. So the UI masks the
-display, not the underlying Firestore fields; this requires a data/rule design
-improvement.
+New schema-version-2 posts keep exact coordinates, phone, and pickup address
+in a restricted private document. Approved providers see an approximate point
+before acceptance; only the household owner and accepted provider can read
+the private record. Existing older posts are migrated only after the
+household confirms the action. The rules still need production deployment.
 
 ### Which features are saved across devices?
 
 Posts, offers, messages, notifications, favorites, ratings, reports, profile
-edits, and activity-log records have Firebase persistence. Admin category
-settings and temporary login-lock state remain local-only.
+edits, activity-log records, and admin system settings have Firebase
+persistence. Firebase Authentication handles sign-in and request throttling;
+there is no client-side failed-login counter presented as server protection.
 
 ### What does biometric authentication do?
 

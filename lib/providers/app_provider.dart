@@ -25,6 +25,7 @@ class AppProvider extends ChangeNotifier {
   final List<Rating> ratings = [];
   final List<UserReport> reports = [];
   StreamSubscription<List<AppUser>>? _adminUsersSubscription;
+  StreamSubscription<Map<String, List<String>>?>? _systemSettingsSubscription;
 
   // Configurable by the admin (WBS 1.9.8 / 1.9.9)
   final List<String> materialCategories = [
@@ -137,86 +138,6 @@ class AppProvider extends ChangeNotifier {
     return null;
   }
 
-  String? login(String username, String password) {
-    final identity = username.trim().toLowerCase();
-
-    AppUser? user;
-    for (final item in users) {
-      if (item.username.toLowerCase() == identity ||
-          item.email.toLowerCase() == identity) {
-        user = item;
-        break;
-      }
-    }
-
-    if (user == null) {
-      _log(LogType.failedLogin, "Failed login attempt for '$identity'");
-      notifyListeners();
-      return 'Incorrect username or password.';
-    }
-    if (user.isLocked) {
-      final seconds = user.lockedUntil!.difference(DateTime.now()).inSeconds;
-      return 'Too many failed attempts. Try again in ${(seconds / 60).ceil()} minute(s).';
-    }
-    if (user.password != password) {
-      user.failedLoginAttempts++;
-      if (user.failedLoginAttempts >= 3) {
-        user.lockedUntil = DateTime.now().add(const Duration(minutes: 3));
-        user.failedLoginAttempts = 0;
-        _log(
-          LogType.suspension,
-          'Temporarily locked ${user.username} after failed logins',
-        );
-        notifyListeners();
-        return 'Too many failed attempts. Your account is locked for 3 minutes.';
-      }
-      _log(LogType.failedLogin, "Failed login attempt for '$identity'");
-      notifyListeners();
-      return 'Incorrect username or password. Attempt ${user.failedLoginAttempts} of 3.';
-    }
-    if (user.failedLoginAttempts >= 3) {
-      user.lockedUntil = DateTime.now().add(const Duration(minutes: 3));
-      user.failedLoginAttempts = 0;
-      _log(
-        LogType.suspension,
-        'Temporarily locked ${user.username} after failed logins',
-      );
-      notifyListeners();
-      return 'Too many failed attempts. Your account is locked for 3 minutes.';
-    }
-    if (user.status == AccountStatus.pending) {
-      return 'Your account is still waiting for administrator approval.';
-    }
-    if (user.status == AccountStatus.rejected) {
-      return 'Your registration was rejected. Please contact the administrator.';
-    }
-    if (user.status == AccountStatus.suspended) {
-      return 'Your account is currently suspended.';
-    }
-
-    currentUser = user;
-    user.failedLoginAttempts = 0;
-    user.lockedUntil = null;
-    user.lastActive = DateTime.now();
-    _log(LogType.login, '${user.fullName} (${user.role.label}) logged in');
-    notifyListeners();
-    return null;
-  }
-
-  String? forgotPassword(String emailOrUsername) {
-    final identity = emailOrUsername.trim().toLowerCase();
-    AppUser? user;
-    for (final candidate in users) {
-      if (candidate.email.toLowerCase() == identity ||
-          candidate.username.toLowerCase() == identity) {
-        user = candidate;
-        break;
-      }
-    }
-    if (user == null) return 'No account matches that email or username.';
-    return 'Password reset instructions would be sent to ${user.email} after Firebase is connected.';
-  }
-
   Future<String?> forgotPasswordWithFirebase(String email) async {
     if (!email.trim().contains('@')) {
       return 'Please enter the email address linked to your account.';
@@ -301,6 +222,38 @@ class AppProvider extends ChangeNotifier {
     } catch (error) {
       return 'Could not load approved providers from Firebase: $error';
     }
+  }
+
+  Future<String?> loadSystemSettings() async {
+    try {
+      final settings = await FirebaseService.loadSystemSettings();
+      if (settings != null) _applySystemSettings(settings);
+      await _systemSettingsSubscription?.cancel();
+      _systemSettingsSubscription = FirebaseService.watchSystemSettings().listen(
+        (settings) {
+          if (settings != null) _applySystemSettings(settings);
+        },
+        onError: (Object error) {
+          debugPrint('System settings sync failed: $error');
+        },
+      );
+      return null;
+    } catch (error) {
+      return 'Could not load system settings from Firebase: $error';
+    }
+  }
+
+  void _applySystemSettings(Map<String, List<String>> settings) {
+    materialCategories
+      ..clear()
+      ..addAll(settings['materialCategories']!);
+    measurementUnits
+      ..clear()
+      ..addAll(settings['measurementUnits']!);
+    cancellationReasons
+      ..clear()
+      ..addAll(settings['cancellationReasons']!);
+    notifyListeners();
   }
 
   Future<String?> loadFeedbackFromFirebase() async {
@@ -450,16 +403,7 @@ class AppProvider extends ChangeNotifier {
     return verified;
   }
 
-  List<AppUser> get suspiciousUsers =>
-      users.where((u) => u.failedLoginAttempts > 0 || u.isLocked).toList();
   List<AppUser> get inactiveUsers => users.where((u) => u.isInactive).toList();
-
-  void clearSecurityLock(AppUser user) {
-    user.failedLoginAttempts = 0;
-    user.lockedUntil = null;
-    _log(LogType.reactivation, 'Cleared security lock for ${user.username}');
-    notifyListeners();
-  }
 
   // ---------------- Admin actions ----------------
 
@@ -541,32 +485,105 @@ class AppProvider extends ChangeNotifier {
     );
   }
 
-  void addCategory(String value) {
+  Future<String?> addCategory(String value) async {
     final v = value.trim();
-    if (v.isEmpty || materialCategories.contains(v)) return;
-    materialCategories.add(v);
-    _log(LogType.settings, "Added material category '$v'");
-    notifyListeners();
+    if (v.isEmpty) return null;
+    if (materialCategories.contains(v)) {
+      return 'That material category already exists.';
+    }
+    return _saveSystemSettings(
+      categories: [...materialCategories, v],
+      logMessage: "Added material category '$v'",
+    );
   }
 
-  void removeCategory(String value) {
-    materialCategories.remove(value);
-    _log(LogType.settings, "Removed material category '$value'");
-    notifyListeners();
+  Future<String?> removeCategory(String value) async {
+    if (!materialCategories.contains(value)) return null;
+    if (materialCategories.length <= 1) {
+      return 'Keep at least one material category.';
+    }
+    return _saveSystemSettings(
+      categories: materialCategories.where((item) => item != value).toList(),
+      logMessage: "Removed material category '$value'",
+    );
   }
 
-  void addReason(String value) {
+  Future<String?> addMeasurementUnit(String value) async {
     final v = value.trim();
-    if (v.isEmpty || cancellationReasons.contains(v)) return;
-    cancellationReasons.add(v);
-    _log(LogType.settings, "Added cancellation reason '$v'");
-    notifyListeners();
+    if (v.isEmpty) return null;
+    if (measurementUnits.contains(v)) {
+      return 'That measurement unit already exists.';
+    }
+    return _saveSystemSettings(
+      units: [...measurementUnits, v],
+      logMessage: "Added measurement unit '$v'",
+    );
   }
 
-  void removeReason(String value) {
-    cancellationReasons.remove(value);
-    _log(LogType.settings, "Removed cancellation reason '$value'");
-    notifyListeners();
+  Future<String?> removeMeasurementUnit(String value) async {
+    if (!measurementUnits.contains(value)) return null;
+    if (measurementUnits.length <= 1) {
+      return 'Keep at least one measurement unit.';
+    }
+    return _saveSystemSettings(
+      units: measurementUnits.where((item) => item != value).toList(),
+      logMessage: "Removed measurement unit '$value'",
+    );
+  }
+
+  Future<String?> addReason(String value) async {
+    final v = value.trim();
+    if (v.isEmpty) return null;
+    if (cancellationReasons.contains(v)) {
+      return 'That cancellation reason already exists.';
+    }
+    return _saveSystemSettings(
+      reasons: [...cancellationReasons, v],
+      logMessage: "Added cancellation reason '$v'",
+    );
+  }
+
+  Future<String?> removeReason(String value) async {
+    if (!cancellationReasons.contains(value)) return null;
+    if (cancellationReasons.length <= 1) {
+      return 'Keep at least one cancellation reason.';
+    }
+    return _saveSystemSettings(
+      reasons: cancellationReasons.where((item) => item != value).toList(),
+      logMessage: "Removed cancellation reason '$value'",
+    );
+  }
+
+  Future<String?> _saveSystemSettings({
+    List<String>? categories,
+    List<String>? units,
+    List<String>? reasons,
+    required String logMessage,
+  }) async {
+    final nextCategories = categories ?? List.of(materialCategories);
+    final nextUnits = units ?? List.of(measurementUnits);
+    final nextReasons = reasons ?? List.of(cancellationReasons);
+    try {
+      await FirebaseService.saveSystemSettings(
+        materialCategories: nextCategories,
+        measurementUnits: nextUnits,
+        cancellationReasons: nextReasons,
+      );
+      materialCategories
+        ..clear()
+        ..addAll(nextCategories);
+      measurementUnits
+        ..clear()
+        ..addAll(nextUnits);
+      cancellationReasons
+        ..clear()
+        ..addAll(nextReasons);
+      _log(LogType.settings, logMessage);
+      notifyListeners();
+      return null;
+    } catch (error) {
+      return 'Could not save system settings: $error';
+    }
   }
 
   // ---------------- Ratings ----------------
@@ -843,6 +860,8 @@ class AppProvider extends ChangeNotifier {
   void logout() {
     _adminUsersSubscription?.cancel();
     _adminUsersSubscription = null;
+    _systemSettingsSubscription?.cancel();
+    _systemSettingsSubscription = null;
     final u = currentUser;
     if (u != null) _log(LogType.login, '${u.fullName} logged out');
     currentUser = null;
@@ -856,6 +875,7 @@ class AppProvider extends ChangeNotifier {
   @override
   void dispose() {
     _adminUsersSubscription?.cancel();
+    _systemSettingsSubscription?.cancel();
     super.dispose();
   }
 

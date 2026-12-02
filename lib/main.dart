@@ -9,6 +9,7 @@ import 'firebase_options.dart';
 import 'providers/app_provider.dart';
 import 'providers/post_store.dart';
 import 'models/user_model.dart';
+import 'services/push_notification_service.dart';
 import 'screens/admin/admin_dashboard.dart';
 import 'screens/auth/login_page.dart';
 import 'screens/auth/loading_page.dart';
@@ -189,6 +190,13 @@ class _SessionGateState extends State<_SessionGate> {
     final loadErrors = <String>[];
     if (app.currentUser != null) {
       await store.loadForCurrentUser();
+      final uid = app.currentUser?.firebaseUid;
+      if (uid != null) {
+        final pushError = await PushNotificationService.startForUser(uid);
+        if (pushError != null) loadErrors.add(pushError);
+      }
+      final settingsError = await app.loadSystemSettings();
+      if (settingsError != null) loadErrors.add(settingsError);
       if (app.currentUser?.role == UserRole.admin) {
         // The normal login flow loads the admin directory explicitly. Do the
         // same after a browser/app refresh so approved users are not missing

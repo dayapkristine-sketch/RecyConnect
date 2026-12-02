@@ -138,12 +138,8 @@ class AppUser {
   String? rejectionReason;
   final String? firebaseUid;
   bool documentsSubmitted;
-  int failedLoginAttempts = 0;
-  DateTime? lockedUntil;
   DateTime lastActive;
 
-  bool get isLocked =>
-      lockedUntil != null && lockedUntil!.isAfter(DateTime.now());
   bool get isInactive => DateTime.now().difference(lastActive).inDays >= 30;
   bool get requiresPermit => role == UserRole.junkShop;
   bool get hasRequiredDocuments =>

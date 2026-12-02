@@ -32,6 +32,12 @@ Implemented backend services:
 - Cloud Firestore persistence with real-time listeners for posts, offers,
   notifications, and accepted-post conversations.
 - Firestore security rules for authenticated and role-based access.
+- Schema-versioned pickup privacy: open posts expose approximate coordinates;
+  exact pickup/contact details are read from a restricted private document by
+  the owner and accepted provider.
+- Android FCM token registration and a notification-triggered Cloud Function
+  sender are in source; push delivery still requires Firebase Functions
+  deployment and project configuration.
 - Firestore local persistence and a persistent OpenStreetMap tile cache after
   an area has been viewed online.
 - Firebase Auth session restoration after browser/app refresh, so an approved
@@ -71,8 +77,10 @@ conversation path. Firestore stores only secure download references.
 - Share recyclable-item photos in accepted conversations; message records keep
   timestamps, read state, and Firebase Storage references.
 - View notifications, collection history, and regular contacts (Suki).
-- Use the rating/report screens and edit profile information; these are
-  currently local app state and do not sync across devices.
+- Use the rating/report screens and edit profile information; these records
+  persist to Firebase.
+- Explicitly migrate older posts to the protected pickup-details format from
+  Collection History; existing posts are never migrated automatically.
 - Log out of Firebase.
 
 ### Collector / junk shop
@@ -80,10 +88,13 @@ conversation path. Firestore stores only secure download references.
 - Register as a collector or junk-shop owner.
 - Junk shops can provide a business permit during registration.
 - Browse available recycling requests.
+- Older requests appear after the owning household confirms their privacy
+  migration.
 - Filter requests by material, distance, schedule, and other visible details.
 - View the map pin or route information when permitted.
 - Send an offer with amount, unit, and message.
-- See every household post and offer change in real time while connected.
+- See eligible open posts and offer changes in real time while connected;
+  legacy posts appear to providers after the household migrates them.
 - View accepted jobs and collection history.
 - Contact households through protected in-app messaging.
 - Save regular contacts and receive notifications.
@@ -103,8 +114,10 @@ conversation path. Firestore stores only secure download references.
 - Review persisted user reports, resolve or dismiss them with an optional
   moderation note, and remove inappropriate ratings.
 - View dashboard activity and account statistics.
-- Configure visible material categories and cancellation reasons in the app
-  state.
+- Configure shared material categories, measurement units, and cancellation
+  reasons in Firestore.
+- Firebase Authentication handles sign-in and its own rate limiting; the app
+  does not claim a custom server-enforced failed-login counter.
 - Manage profile information and log out securely.
 
 ## User and data flow
@@ -139,12 +152,15 @@ flowchart LR
     STATE[Provider state: AppProvider and PostStore]
     AUTH[Firebase Authentication]
     DB[(Cloud Firestore)]
+    FN[Cloud Function]
+    PUSH[Android FCM]
     MAP[OpenStreetMap tiles]
     CACHE[(Local tile cache)]
 
     UI --> STATE
     STATE --> AUTH
     STATE --> DB
+    DB --> FN --> PUSH
     UI --> MAP
     MAP --> CACHE
 ```
@@ -161,9 +177,9 @@ relying on delayed one-time refreshes.
 Posts, offers, offer decisions, notifications, and messages are durable
 Firestore records. A household UID is written when a post is created and is
 never replaced by a provider UID during offer or status updates. Notification
-records use stable IDs and are retried when the household reconnects, so every
-approved collector and junk shop receives every post, not only high-value
-posts.
+records use stable IDs. The client attempts notification fan-out to approved
+providers and retries eligible schema-version-2 posts when the household
+reconnects; Firestore notifications remain the durable in-app record.
 
 ## Database design
 
@@ -187,7 +203,6 @@ phone: "..."                            string
 address: "..."                          string
 uid: "Firebase Auth UID"                string
 emailVerified: false                     boolean
-failedLoginAttempts: 0                   int64
 createdAt: server timestamp              timestamp
 lastActive: server timestamp             timestamp
 ```
@@ -199,6 +214,7 @@ lastActive: server timestamp             timestamp
 | `users` | Profiles, roles, status, contact details | Users see own profile; approved provider directory entries are readable; admins manage profiles |
 | `users/{uid}/ratings` | One rating per reviewer/provider pair | Approved signed-in members can read; reviewer creates/updates; admins delete |
 | `posts` | Household recyclable pickup requests | Authenticated users see permitted posts |
+| `posts/{postId}/private/details` | Exact pickup location, address, and phone | Owner and accepted provider only |
 | `posts/{postId}/offers` | Collector and junk-shop offers | Household owner, offer owner, or admin |
 | `directConversations/{id}` | Durable direct-chat membership and last update | Conversation participants |
 | `conversations/{id}/messages` | Direct and post-related messages | Message participants or admin |
@@ -206,6 +222,8 @@ lastActive: server timestamp             timestamp
 | `activityLogs` | Append-only security and administrative activity records | Admin reads; signed-in actor creates only their own record |
 | `favorites` | Suki / regular contacts | Owner or administrator |
 | `reports` | User reports and moderation records | Reporter reads own reports; administrators review/update |
+| `appConfig/systemSettings` | Shared material, unit, and cancellation lists | Approved members read; administrators write |
+| `users/{uid}/devices` | Android FCM registrations | Owning account manages its tokens |
 
 The source of truth for Firestore rules is [firestore.rules](firestore.rules).
 New registrations use `users`. The admin directory also reads the legacy
@@ -302,15 +320,22 @@ continued Storage access, even though a no-cost usage quota may still apply.
 - Every new household post attempts to create notifications for approved
   collector and junk-shop profiles; the provider dashboards also receive posts
   through a Firestore real-time listener.
+- Android devices register FCM tokens in Firestore. A Cloud Function sends a
+  generic push for each new notification document; this requires deploying
+  the Function and configuring the Firebase project.
 - Ratings and reports are persisted and have ownership/admin rules. The
   checked-in rules are not proof that the same rules are deployed to Firebase.
-- The UI displays an approximate pickup point before acceptance, but the
-  Firestore rule permits approved signed-in users to read the full posted document,
-  including exact coordinates and contact fields. The UI mask is not
-  field-level data protection.
+- New schema-version-2 posts keep exact coordinates, phone, and pickup address
+  in an owner/accepted-provider-only private document. Open posts contain only
+  an approximate point. The rules must be deployed before this boundary
+  protects production data.
+- Legacy posts require an explicit household migration in Collection History.
+  Until migrated, the checked-in rules deny providers access to old open posts.
+- Notes and photos remain visible to approved providers before acceptance;
+  households should not place contact details in those fields.
 - Household identity can be displayed anonymously before offer acceptance.
-- App-state failed-login counters and temporary lock handling exist, but are
-  not durable or server-enforced across sessions/devices.
+- Firebase Authentication applies its own sign-in throttling. The app does not
+  claim a custom failed-login counter or account lockout.
 - Device biometrics use the operating system prompt and never store fingerprint
   images, biometric templates, or passwords. Users can continue with their
   Firebase password when biometrics are unavailable or not enrolled.
@@ -389,11 +414,17 @@ Yes, installed copies using the same Firebase project can share Firebase
 Authentication accounts and records the app persists to Firestore: user
 profiles and profile edits, posts, offers, messages, notifications, favorites,
 ratings, reports, and activity-log records. Admin material/cancellation
-settings and temporary login-lock state remain local-only.
+settings are shared through Firestore. Android push availability depends on
+the Cloud Function being deployed. Account deletion, biometric enrollment,
+theme preference, and cached map tiles retain their existing account- or
+device-specific limitations.
 
 Before distributing the APK, confirm that the Firebase project is configured,
-Email/Password Authentication is enabled, the Firestore database exists,
-`firestore.rules` is deployed, and each device can connect to the internet.
+Email/Password Authentication is enabled, the Firestore database exists, and
+the updated `firestore.rules` is deployed. The new app requires these rules
+for private pickup-detail writes; older live rules may reject new posts and
+continue exposing fields in legacy posts. Each device also needs internet
+access.
 Device-specific items are not shared: biometric enrollment, theme preference,
 cached map tiles, and registration documents selected but not yet uploaded
 remain local to that device. The current APK is connected to Firebase, but it

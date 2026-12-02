@@ -1288,6 +1288,16 @@ class _PostTabState extends State<_PostTab> {
                     alignLabelWithHint: true,
                   ),
                 ),
+                const SizedBox(height: 8),
+                Text(
+                  'Notes and photos are visible to approved collectors and '
+                  'junk shops. Do not include your phone number or exact '
+                  'address; those details are shared only after you accept an offer.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppTheme.muted(context),
+                  ),
+                ),
                 const SizedBox(height: 22),
                 SizedBox(
                   width: double.infinity,
@@ -1320,6 +1330,9 @@ class _HistoryTab extends StatelessWidget {
     final store = context.watch<PostStore>();
     final user = context.watch<AppProvider>().currentUser;
     final posts = store.forHousehold(user?.username ?? '');
+    final legacyPostCount = posts
+        .where((post) => post.requiresPrivacyMigration)
+        .length;
 
     return ListView(
       padding: EdgeInsets.zero,
@@ -1328,6 +1341,73 @@ class _HistoryTab extends StatelessWidget {
           title: 'Collection History',
           subtitle: 'Track your previous and ongoing requests',
         ),
+        if (legacyPostCount > 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+            child: Card(
+              color: Colors.amber.withValues(alpha: 0.14),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Secure existing pickup details',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '$legacyPostCount older post(s) still use the previous '
+                      'storage format. Secure them to keep exact address, '
+                      'phone, and coordinates private until an offer is accepted.',
+                    ),
+                    const SizedBox(height: 10),
+                    FilledButton.tonal(
+                      onPressed: () async {
+                        final confirmed = await showDialog<bool>(
+                          context: context,
+                          builder: (dialogContext) => AlertDialog(
+                            title: const Text('Secure existing posts?'),
+                            content: const Text(
+                              'Your exact pickup details will be moved to a '
+                              'restricted record. Existing offers and post '
+                              'history will remain unchanged.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () =>
+                                    Navigator.pop(dialogContext, false),
+                                child: const Text('Not now'),
+                              ),
+                              FilledButton(
+                                onPressed: () =>
+                                    Navigator.pop(dialogContext, true),
+                                child: const Text('Secure posts'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (confirmed != true || !context.mounted) return;
+                        final error =
+                            await context
+                                .read<PostStore>()
+                                .migrateLegacyPostsForCurrentHousehold();
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              error ?? 'Existing pickup details are secured.',
+                            ),
+                          ),
+                        );
+                      },
+                      child: const Text('Secure existing posts'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         if (posts.isEmpty)
           Padding(
             padding: const EdgeInsets.all(32),

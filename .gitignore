@@ -34,6 +34,9 @@ migrate_working_dir/
 /android/build/
 /coverage/
 /.firebase/
+/functions/node_modules/
+/functions/lib/
+/rules_tests/node_modules/
 
 # Local secrets and environment overrides
 .env

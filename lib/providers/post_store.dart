@@ -42,6 +42,7 @@ class PostStore extends ChangeNotifier {
   final Map<String, Map<String, List<DirectMessage>>> _directMessageSnapshots =
       {};
   final Map<String, Set<String>> _postSourceIds = {};
+  final Set<String> _privateDetailLoads = {};
   int _nextId = 0;
 
   FirebaseFirestore get _db => FirebaseService.db;
@@ -98,6 +99,7 @@ class PostStore extends ChangeNotifier {
     final uid = _uid;
     if (uid == null) return 'Your session has expired. Please log in again.';
     post.householdUid = uid;
+    post.privateDetailsLoaded = true;
     _posts.add(post);
     try {
       await _savePost(post);
@@ -106,12 +108,71 @@ class PostStore extends ChangeNotifier {
       notifyListeners();
       return 'Could not save your post. Please try again. $error';
     }
+
     // Every approved collector and junk shop is notified for every post.
     // The old implementation only notified the in-memory providers and only
     // when highValue was true, which made notifications incomplete and late.
     unawaited(_notifyAllProviders(post));
     notifyListeners();
     return null;
+  }
+
+  Future<String?> migrateLegacyPostsForCurrentHousehold() async {
+    final uid = _uid;
+    if (uid == null) return 'Your session has expired. Please log in again.';
+    final legacyPosts = _posts
+        .where(
+          (post) => post.householdUid == uid && post.requiresPrivacyMigration,
+        )
+        .toList();
+    if (legacyPosts.isEmpty) return null;
+    if (legacyPosts.any((post) => !post.privateDetailsLoaded)) {
+      return 'Wait for your existing pickup details to finish loading, then try again.';
+    }
+
+    try {
+      for (var start = 0; start < legacyPosts.length; start += 200) {
+        final batch = _db.batch();
+        final end = start + 200 < legacyPosts.length
+            ? start + 200
+            : legacyPosts.length;
+        for (final post in legacyPosts.sublist(start, end)) {
+          final postRef = _db.collection('posts').doc(post.id);
+          final privateRef = postRef.collection('private').doc('details');
+          batch.set(privateRef, {
+            'householdName': post.householdName,
+            'householdPhone': post.householdPhone,
+            'latitude': post.location.latitude,
+            'longitude': post.location.longitude,
+            'address': post.address,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+          batch.update(postRef, {
+            'schemaVersion': 2,
+            'anonymous': post.anonymous,
+            'householdName': post.anonymous
+                ? 'Anonymous household'
+                : 'Household',
+            'areaLabel': 'Approximate pickup area',
+            'approxLatitude': post.approxLocation.latitude,
+            'approxLongitude': post.approxLocation.longitude,
+            'householdPhone': FieldValue.delete(),
+            'latitude': FieldValue.delete(),
+            'longitude': FieldValue.delete(),
+            'address': FieldValue.delete(),
+          });
+        }
+        await batch.commit();
+      }
+      for (final post in legacyPosts) {
+        post.requiresPrivacyMigration = false;
+        post.privateDetailsLoaded = true;
+      }
+      notifyListeners();
+      return null;
+    } catch (error) {
+      return 'Could not secure existing posts. Please try again. $error';
+    }
   }
 
   Future<void> _notifyAllProviders(RecyclablePost post) async {
@@ -216,7 +277,8 @@ class PostStore extends ChangeNotifier {
         fromUsername != acceptedUsername) {
       return 'Only the household and accepted provider can use this conversation.';
     }
-    final toUsername = recipientUsername ??
+    final toUsername =
+        recipientUsername ??
         (fromUsername == post.householdUsername
             ? acceptedUsername
             : post.householdUsername);
@@ -234,7 +296,11 @@ class PostStore extends ChangeNotifier {
     try {
       await _savePostMessage(message, photoBytes: bytes);
       _messages.add(message);
-      _notify(toUsername, 'New photo from $fromName about ${post.material}.', postId: post.id);
+      _notify(
+        toUsername,
+        'New photo from $fromName about ${post.material}.',
+        postId: post.id,
+      );
       notifyListeners();
       return null;
     } catch (error) {
@@ -324,8 +390,9 @@ class PostStore extends ChangeNotifier {
       batch.update(doc.reference, {'read': true});
     }
     if (snapshot.docs.isNotEmpty) await batch.commit();
-    for (final message in _messages.where((m) => m.postId == postId &&
-        m.toUsername == _username)) {
+    for (final message in _messages.where(
+      (m) => m.postId == postId && m.toUsername == _username,
+    )) {
       message.read = true;
     }
     notifyListeners();
@@ -387,6 +454,7 @@ class PostStore extends ChangeNotifier {
     if (accept) {
       post.status = PostStatus.accepted;
       post.acceptedOfferId = offer.id;
+      post.acceptedProviderUid = offer.providerUid;
       post.collectorUsername = offer.collectorUsername;
       _notify(
         offer.collectorUsername,
@@ -551,6 +619,7 @@ class PostStore extends ChangeNotifier {
           .collection('posts')
           .where('householdUid', isEqualTo: householdUid)
           .where('status', isEqualTo: PostStatus.posted.name)
+          .where('schemaVersion', isEqualTo: 2)
           .get();
       for (final doc in posts.docs) {
         final post = _postFromMap(doc.id, doc.data());
@@ -565,17 +634,24 @@ class PostStore extends ChangeNotifier {
     final uid = _uid;
     if (uid == null) return;
     final profile = await _db.collection('users').doc(uid).get();
-    _username = (profile.data()?['username'] as String?) ?? '';
+    final profileData = profile.data();
+    _username = (profileData?['username'] as String?) ?? '';
+    final role = profileData?['role'] as String?;
     _stopRealtimeListeners();
     _posts.clear();
     _messages.clear();
     _notifications.clear();
     _suki.clear();
     try {
-      _watchPosts(
-        'open',
-        _db.collection('posts').where('status', isEqualTo: 'posted'),
-      );
+      if (role == 'collector' || role == 'junkShop' || role == 'admin') {
+        _watchPosts(
+          'open',
+          _db
+              .collection('posts')
+              .where('status', isEqualTo: 'posted')
+              .where('schemaVersion', isEqualTo: 2),
+        );
+      }
       _watchPosts(
         'mine',
         _db.collection('posts').where('householdUid', isEqualTo: uid),
@@ -614,14 +690,33 @@ class PostStore extends ChangeNotifier {
           }
           final data = change.doc.data();
           if (data == null) continue;
-          final post = _postFromMap(change.doc.id, data);
+          final post = _postFromMap(
+            change.doc.id,
+            data,
+            includeLegacyPrivateDetails: source != 'open',
+          );
           if (post == null) continue;
           final index = _posts.indexWhere((item) => item.id == post.id);
           if (index == -1) {
             _posts.add(post);
           } else {
-            post.offers.addAll(_posts[index].offers);
+            final previous = _posts[index];
+            post.offers.addAll(previous.offers);
+            if (previous.privateDetailsLoaded && !post.privateDetailsLoaded) {
+              post
+                ..householdName = previous.householdName
+                ..householdPhone = previous.householdPhone
+                ..location = previous.location
+                ..address = previous.address
+                ..privateDetailsLoaded = true;
+            }
+            post.privateDetailsError = previous.privateDetailsError;
             _posts[index] = post;
+          }
+          if (!post.requiresPrivacyMigration &&
+              !post.privateDetailsLoaded &&
+              (post.householdUid == _uid || post.acceptedProviderUid == _uid)) {
+            unawaited(_loadPrivateDetails(post));
           }
           _watchOffers(post);
           _watchPostMessages(post.id, _uid!);
@@ -842,6 +937,7 @@ class PostStore extends ChangeNotifier {
     );
     _directConversationSubscription = null;
     _postSourceIds.clear();
+    _privateDetailLoads.clear();
   }
 
   @override
@@ -864,17 +960,20 @@ class PostStore extends ChangeNotifier {
       );
       photoUrl = await ref.getDownloadURL();
     }
-    await _db.collection('posts').doc(post.id).set({
+    final postRef = _db.collection('posts').doc(post.id);
+    final isOwner = uid == post.householdUid;
+    final publicData = <String, dynamic>{
       'householdUid': post.householdUid,
       'householdUsername': post.householdUsername,
-      'householdName': post.householdName,
-      'householdPhone': post.householdPhone,
+      'householdName': post.anonymous
+          ? 'Anonymous household'
+          : 'Household',
       'material': post.material,
       'quantity': post.quantity,
       'unit': post.unit,
-      'latitude': post.location.latitude,
-      'longitude': post.location.longitude,
-      'address': post.address,
+      'areaLabel': 'Approximate pickup area',
+      'approxLatitude': post.approxLocation.latitude,
+      'approxLongitude': post.approxLocation.longitude,
       'scheduleLabel': post.scheduleLabel,
       'scheduledAt': post.scheduledAt == null
           ? null
@@ -886,7 +985,8 @@ class PostStore extends ChangeNotifier {
       'anonymous': post.anonymous,
       'status': post.status.name,
       'acceptedOfferId': post.acceptedOfferId,
-      'acceptedProviderUid': post.acceptedOffer?.providerUid,
+      'acceptedProviderUid':
+          post.acceptedProviderUid ?? post.acceptedOffer?.providerUid,
       'collectorUsername': post.collectorUsername,
       'cancelReason': post.cancelReason,
       'cancelledBy': post.cancelledBy,
@@ -894,7 +994,35 @@ class PostStore extends ChangeNotifier {
           ? null
           : Timestamp.fromDate(post.completedAt!),
       'createdAt': Timestamp.fromDate(post.createdAt),
-    }, SetOptions(merge: true));
+      'schemaVersion': 2,
+    };
+
+    final batch = _db.batch();
+    if (post.requiresPrivacyMigration) {
+      // Preserve unmigrated legacy fields until the household explicitly
+      // confirms migration; ordinary status changes must not expose schema v2.
+      publicData.remove('schemaVersion');
+      publicData.remove('approxLatitude');
+      publicData.remove('approxLongitude');
+      publicData.remove('areaLabel');
+      publicData['householdPhone'] = post.householdPhone;
+      publicData['latitude'] = post.location.latitude;
+      publicData['longitude'] = post.location.longitude;
+      publicData['address'] = post.address;
+    } else {
+      if (isOwner && post.privateDetailsLoaded) {
+        batch.set(postRef.collection('private').doc('details'), {
+          'householdName': post.householdName,
+          'householdPhone': post.householdPhone,
+          'latitude': post.location.latitude,
+          'longitude': post.location.longitude,
+          'address': post.address,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+    }
+    batch.set(postRef, publicData, SetOptions(merge: true));
+    await batch.commit();
   }
 
   Future<void> _saveOffer(RecyclablePost post, PriceOffer offer) async {
@@ -931,7 +1059,10 @@ class PostStore extends ChangeNotifier {
       final ref = FirebaseService.storage.ref(
         'messages/${message.postId}/${message.id}.jpg',
       );
-      await ref.putData(photoBytes, SettableMetadata(contentType: 'image/jpeg'));
+      await ref.putData(
+        photoBytes,
+        SettableMetadata(contentType: 'image/jpeg'),
+      );
       photoUrl = await ref.getDownloadURL();
     }
     await _db
@@ -972,7 +1103,10 @@ class PostStore extends ChangeNotifier {
       final ref = FirebaseService.storage.ref(
         'messages/$conversationKey/${message.id}.jpg',
       );
-      await ref.putData(photoBytes, SettableMetadata(contentType: 'image/jpeg'));
+      await ref.putData(
+        photoBytes,
+        SettableMetadata(contentType: 'image/jpeg'),
+      );
       photoUrl = await ref.getDownloadURL();
     }
     await _db
@@ -1007,22 +1141,85 @@ class PostStore extends ChangeNotifier {
     });
   }
 
-  RecyclablePost? _postFromMap(String id, Map<String, dynamic> data) {
-    final latitude = (data['latitude'] as num?)?.toDouble();
-    final longitude = (data['longitude'] as num?)?.toDouble();
+  Future<void> _loadPrivateDetails(RecyclablePost post) async {
+    if (!_privateDetailLoads.add(post.id)) return;
+    try {
+      final snapshot = await _db
+          .collection('posts')
+          .doc(post.id)
+          .collection('private')
+          .doc('details')
+          .get();
+      final data = snapshot.data();
+      final latitude = (data?['latitude'] as num?)?.toDouble();
+      final longitude = (data?['longitude'] as num?)?.toDouble();
+      if (data == null || latitude == null || longitude == null) {
+        post.privateDetailsError =
+            'Private pickup details are unavailable. Please contact support.';
+        notifyListeners();
+        _privateDetailLoads.remove(post.id);
+        return;
+      }
+      post
+        ..householdName =
+            (data['householdName'] as String?) ?? post.householdName
+        ..householdPhone = (data['householdPhone'] as String?) ?? ''
+        ..location = LatLng(latitude, longitude)
+        ..address = (data['address'] as String?) ?? ''
+        ..privateDetailsLoaded = true
+        ..privateDetailsError = null;
+      notifyListeners();
+    } catch (error) {
+      post.privateDetailsError =
+          'Could not load private pickup details. Please try again. $error';
+      notifyListeners();
+    } finally {
+      _privateDetailLoads.remove(post.id);
+    }
+  }
+
+  RecyclablePost? _postFromMap(
+    String id,
+    Map<String, dynamic> data, {
+    bool includeLegacyPrivateDetails = false,
+  }) {
+    final schemaVersion = (data['schemaVersion'] as num?)?.toInt() ?? 1;
+    final isLegacy = schemaVersion < 2;
+    final exactLatitude = (data['latitude'] as num?)?.toDouble();
+    final exactLongitude = (data['longitude'] as num?)?.toDouble();
+    final latitude =
+        (data['approxLatitude'] as num?)?.toDouble() ??
+        (isLegacy && includeLegacyPrivateDetails
+            ? exactLatitude
+            : exactLatitude == null
+            ? null
+            : (exactLatitude * 100).round() / 100);
+    final longitude =
+        (data['approxLongitude'] as num?)?.toDouble() ??
+        (isLegacy && includeLegacyPrivateDetails
+            ? exactLongitude
+            : exactLongitude == null
+            ? null
+            : (exactLongitude * 100).round() / 100);
     if (latitude == null || longitude == null) return null;
+    final hasPrivateLegacyDetails = isLegacy && includeLegacyPrivateDetails;
     final createdAt = _date(data['createdAt']) ?? DateTime.now();
     final post = RecyclablePost(
       id: id,
       householdUid: data['householdUid'] as String?,
+      acceptedProviderUid: data['acceptedProviderUid'] as String?,
       householdUsername: (data['householdUsername'] as String?) ?? '',
       householdName: (data['householdName'] as String?) ?? 'Household',
-      householdPhone: (data['householdPhone'] as String?) ?? '',
+      householdPhone: hasPrivateLegacyDetails
+          ? (data['householdPhone'] as String?) ?? ''
+          : '',
       material: (data['material'] as String?) ?? 'Material',
       quantity: (data['quantity'] as num?)?.toDouble() ?? 0,
       unit: (data['unit'] as String?) ?? 'kg',
       location: LatLng(latitude, longitude),
-      address: (data['address'] as String?) ?? '',
+      address: hasPrivateLegacyDetails
+          ? (data['address'] as String?) ?? ''
+          : (data['areaLabel'] as String?) ?? 'Approximate pickup area',
       scheduleLabel: (data['scheduleLabel'] as String?) ?? '',
       scheduledAt: _date(data['scheduledAt']),
       notes: (data['notes'] as String?) ?? '',
@@ -1030,8 +1227,15 @@ class PostStore extends ChangeNotifier {
       priceRequested: data['priceRequested'] == true,
       highValue: data['highValue'] == true,
       anonymous: data['anonymous'] == true,
+      requiresPrivacyMigration: isLegacy,
+      privateDetailsLoaded: hasPrivateLegacyDetails,
       createdAt: createdAt,
     );
+    if (isLegacy && !hasPrivateLegacyDetails) {
+      post.householdName = post.anonymous
+          ? 'Anonymous household'
+          : post.householdName;
+    }
     post.status = PostStatus.values.firstWhere(
       (value) => value.name == data['status'],
       orElse: () => PostStatus.posted,

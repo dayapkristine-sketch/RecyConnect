@@ -17,12 +17,23 @@ class AdminSettingsPage extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
+          Text(
+            'These lists are saved in Firebase and shared across approved accounts.',
+            style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+          ),
           const SectionHeader('Material categories'),
           _EditableList(
             hint: 'New category (e.g. Rubber)',
             items: app.materialCategories,
             onAdd: app.addCategory,
             onRemove: app.removeCategory,
+          ),
+          const SectionHeader('Measurement units'),
+          _EditableList(
+            hint: 'New measurement unit (e.g. crates)',
+            items: app.measurementUnits,
+            onAdd: app.addMeasurementUnit,
+            onRemove: app.removeMeasurementUnit,
           ),
           const SectionHeader('Collection status labels'),
           const Wrap(
@@ -60,8 +71,8 @@ class _EditableList extends StatefulWidget {
   });
   final String hint;
   final List<String> items;
-  final ValueChanged<String> onAdd;
-  final ValueChanged<String> onRemove;
+  final Future<String?> Function(String) onAdd;
+  final Future<String?> Function(String) onRemove;
 
   @override
   State<_EditableList> createState() => _EditableListState();
@@ -69,6 +80,7 @@ class _EditableList extends StatefulWidget {
 
 class _EditableListState extends State<_EditableList> {
   final _controller = TextEditingController();
+  bool _saving = false;
 
   @override
   void dispose() {
@@ -76,9 +88,30 @@ class _EditableListState extends State<_EditableList> {
     super.dispose();
   }
 
-  void _add() {
-    widget.onAdd(_controller.text);
-    _controller.clear();
+  Future<void> _add() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    final error = await widget.onAdd(_controller.text);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (error == null) {
+      _controller.clear();
+    } else {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error)));
+    }
+  }
+
+  Future<void> _remove(String value) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    final error = await widget.onRemove(value);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (error != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error)));
+    }
   }
 
   @override
@@ -96,7 +129,7 @@ class _EditableListState extends State<_EditableList> {
                 for (final item in widget.items)
                   InputChip(
                     label: Text(item),
-                    onDeleted: () => widget.onRemove(item),
+                    onDeleted: _saving ? null : () => _remove(item),
                   ),
               ],
             ),
@@ -113,8 +146,14 @@ class _EditableListState extends State<_EditableList> {
                 const SizedBox(width: 8),
                 IconButton.filled(
                   style: IconButton.styleFrom(backgroundColor: AdminColors.mid),
-                  onPressed: _add,
-                  icon: const Icon(Icons.add),
+                  onPressed: _saving ? null : _add,
+                  icon: _saving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.add),
                 ),
               ],
             ),

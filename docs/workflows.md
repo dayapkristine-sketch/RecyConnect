@@ -40,23 +40,33 @@ Check Firebase Storage initialization and deployed rules before a live test.
    Firestore profile and routes directly to the role dashboard. It does not
    run the login-page biometric step again. The admin activity tab has its own
    biometric gate.
-6. Logout signs out of Firebase and clears current in-memory app state.
+6. On Android, the app attempts to remove this device's FCM token before
+   signing out. It then clears current in-memory app state.
 
 ## Household creates a pickup post
 
-1. The household chooses recyclable material, quantity/unit, pickup address,
+1. The household chooses recyclable material, quantity/unit, pickup area,
    schedule, optional note/photo, and flags such as high-value or price
    requested. Location may be selected on the map.
-2. `PostStore.addPost` assigns the authenticated user's UID as `householdUid`
-   and writes the post to `posts/{postId}`. A photo is uploaded to Storage and
-   the URL is included in the post document.
+2. `PostStore.addPost` assigns the authenticated user's UID as `householdUid`.
+   It atomically writes a public post record and
+   `posts/{postId}/private/details`. The public record holds approximate
+   coordinates and a generic area label; exact coordinates, phone, and pickup
+   address go in the private document. A photo is uploaded to Storage and its
+   URL is included in the public post, so notes and photos should not contain
+   contact details.
 3. Provider dashboards listen to open (`status == posted`) posts. The app also
    attempts to create a Firestore notification for each approved collector and
    junk-shop profile. Failed fan-out is caught and may be retried on a later
    authenticated session.
-4. A provider opens request details. The UI displays an approximate pin until
-   acceptance; see the important Firestore data disclosure noted in the
-   [security guide](security-deployment-testing.md).
+4. Approved providers see only the approximate map pin and public post fields.
+   The accepted provider can read the exact pin and contact details after
+   acceptance; Firestore rules also restrict the private subdocument to the
+   household owner.
+5. Existing older posts are not migrated automatically. The household sees a
+   Collection History prompt and confirms the migration; the app copies the
+   private fields first, then removes them from the public record while
+   preserving post/offer history.
 
 ## Provider sends and household responds to an offer
 
@@ -94,8 +104,12 @@ conversation membership.
 
 The app listens to `notifications` where `toUid` matches the signed-in UID.
 Opening a notification marks it read and navigates to its post chat or the
-communication page. Users may mark all notifications read. These records are
-in-app only; there is no checked-in FCM setup for operating-system push alerts.
+communication page. Users may mark all notifications read. On Android, a
+device registers an FCM token after sign-in; a Cloud Function triggered by a
+new notification document sends a generic system push. Foreground pushes use
+an Android notification channel and a local notification. The in-app Firestore
+notification is the durable record if push delivery fails. Production push
+requires deploying the checked-in function.
 
 ## Suki / regular contacts
 
@@ -127,8 +141,10 @@ linked user when one is associated. Contact data is stored per owner UID.
   documents for migration compatibility. Admin updates are written to the
   canonical `users` collection.
 - Available account actions include approval, rejection with optional reason,
-  suspension, reactivation, role change, temporary app-state lock clearing,
-  and profile deletion.
+  suspension, reactivation, role change, and profile deletion.
+- Repeated sign-in attempts are handled by Firebase Authentication's
+  throttling. The app does not maintain a custom client-side failed-login
+  counter. Suspension is represented by the Firestore profile status.
 - Actions that call `AppProvider._log` attempt to append activity records to
   `activityLogs` while a Firebase user is signed in. Registration and Firebase
   login are not guaranteed to appear as durable events. The activity view
@@ -136,8 +152,9 @@ linked user when one is associated. Contact data is stored per owner UID.
 - Reports and ratings are loaded from Firestore. Admin actions to resolve or
   dismiss reports and remove ratings update Firestore; a report can include an
   optional moderation note.
-- Material lists and cancellation reasons are configurable in current app
-  state, not a shared Firebase configuration record.
+- Material categories, measurement units, and cancellation reasons are saved
+  in `appConfig/systemSettings`, with administrator-only writes and approved
+  member reads.
 
 ## Compact data-flow example
 
@@ -145,15 +162,26 @@ This is representative of the `PostStore` shape; actual writes also include
 timestamps and optional fields:
 
 ```dart
-await FirebaseService.db.collection('posts').doc(post.id).set({
+final batch = FirebaseService.db.batch();
+final postRef = FirebaseService.db.collection('posts').doc(post.id);
+batch.set(postRef, {
+  'schemaVersion': 2,
   'householdUid': FirebaseAuth.instance.currentUser!.uid,
   'material': post.material,
   'quantity': post.quantity,
   'unit': post.unit,
-  'latitude': post.location.latitude,
-  'longitude': post.location.longitude,
+  'areaLabel': 'Approximate pickup area',
+  'approxLatitude': post.approxLocation.latitude,
+  'approxLongitude': post.approxLocation.longitude,
   'status': post.status.name,
 });
+batch.set(postRef.collection('private').doc('details'), {
+  'householdPhone': post.householdPhone,
+  'latitude': post.location.latitude,
+  'longitude': post.location.longitude,
+  'address': post.address,
+});
+await batch.commit();
 ```
 
 The security rules, not this UI code, are the final authorization boundary.

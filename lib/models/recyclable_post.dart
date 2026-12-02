@@ -85,6 +85,7 @@ class RecyclablePost {
   RecyclablePost({
     required this.id,
     this.householdUid,
+    this.acceptedProviderUid,
     required this.householdUsername,
     required this.householdName,
     required this.householdPhone,
@@ -101,6 +102,8 @@ class RecyclablePost {
     this.priceRequested = false,
     this.highValue = false,
     this.anonymous = false,
+    this.requiresPrivacyMigration = false,
+    this.privateDetailsLoaded = true,
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
@@ -109,14 +112,15 @@ class RecyclablePost {
   /// Firebase UID of the household that owns this post.
   /// It must never be replaced by a provider UID during offer/status updates.
   String? householdUid;
+  String? acceptedProviderUid;
   final String householdUsername;
-  final String householdName;
-  final String householdPhone;
+  String householdName;
+  String householdPhone;
   final String material;
   final double quantity;
   final String unit; // 'kg' or 'pcs'
-  final LatLng location; // exact pin (ERD: PICKUP_LOCATION)
-  final String address; // barangay / area, shown to collectors
+  LatLng location; // Exact after authorization; approximate while open.
+  String address;
   final String scheduleLabel;
   final DateTime? scheduledAt;
   final String notes;
@@ -134,6 +138,9 @@ class RecyclablePost {
   String? cancelReason;
   String? cancelledBy;
   DateTime? completedAt;
+  bool requiresPrivacyMigration;
+  bool privateDetailsLoaded;
+  String? privateDetailsError;
 
   String get quantityLabel =>
       '${quantity % 1 == 0 ? quantity.toInt() : quantity} $unit';

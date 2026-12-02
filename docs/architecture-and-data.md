@@ -6,7 +6,8 @@ There is no custom HTTP API or server layer in the root Flutter app. Flutter
 screens call `AppProvider` and `PostStore`; those providers use
 `FirebaseService` and Firebase SDKs directly. `PostStore` maintains lists as a
 UI cache and subscribes to Firestore snapshots for current posts, offers,
-notifications, and conversations.
+notifications, and conversations. An Android-only Firebase Cloud Function
+bridges new Firestore notification records to FCM device tokens.
 
 ```mermaid
 sequenceDiagram
@@ -15,6 +16,8 @@ sequenceDiagram
     participant Auth as Firebase Auth
     participant DB as Cloud Firestore
     participant Files as Firebase Storage
+    participant Fn as Cloud Function
+    participant Push as Firebase Cloud Messaging
     UI->>State: User action
     State->>Auth: Register / sign in / sign out
     State->>DB: Read/write document or subscribe to snapshots
@@ -22,6 +25,8 @@ sequenceDiagram
     Files-->>State: Download URL
     State->>DB: Persist URL and structured fields
     DB-->>State: Snapshot or write result
+    DB->>Fn: New notification document
+    Fn->>Push: Send generic Android push to registered devices
     State-->>UI: Notify listeners and update screen
 ```
 
@@ -53,7 +58,6 @@ creates these fields:
 | `phone`, `address` | Contact/address fields |
 | `profilePhotoPath`, `profilePhotoUrl` | Optional uploaded profile-photo references |
 | `createdAt`, `lastActive` | Server timestamps |
-| `failedLoginAttempts` | Initial value `0`; current app lock logic is not durably updated |
 | `documentsSubmitted` | Set false before uploads and true after upload flow completes |
 | `idDocumentName` | Initial front-ID filename field written during profile creation |
 | `idFrontDocumentName`, `idBackDocumentName`, `permitDocumentName` | Original selected filenames |
@@ -69,13 +73,22 @@ its path and download URL are saved on the profile. Admin updates can set
 The legacy singular `user/{uid}` collection is read-only compatibility for
 admin listing; new accounts use `users`.
 
+### `users/{authUid}/devices/{deviceId}`
+
+Android devices register an FCM registration token after sign-in. The
+base64url-encoded token is used as `deviceId`; the document stores `token`,
+`platform: android`, and `updatedAt`. A sign-out attempts to remove that
+device's token. Firestore rules let only the account owner register, read, or
+remove its device records; the Admin SDK in the Cloud Function reads them to
+send pushes.
+
 ### `posts/{postId}`
 
-Post fields written by `_savePost`:
+New schema-version-2 public post fields written by `_savePost`:
 
 ```text
-householdUid, householdUsername, householdName, householdPhone
-material, quantity, unit, latitude, longitude, address
+schemaVersion, householdUid, householdUsername, householdName
+material, quantity, unit, areaLabel, approxLatitude, approxLongitude
 scheduleLabel, scheduledAt, notes, photoUrl
 priceRequested, highValue, anonymous
 status, acceptedOfferId, acceptedProviderUid, collectorUsername
@@ -84,9 +97,20 @@ cancelReason, cancelledBy, completedAt, createdAt
 
 `householdUid` is the Auth UID that owns the post. Status values are
 `posted`, `accepted`, `collected`, `sold`, and `cancelled`. `scheduledAt` and
-`completedAt` are timestamps when present. The complete pickup pin is written
-as `latitude` and `longitude`; see the privacy caveat in
-[security limitations](security-deployment-testing.md).
+`completedAt` are timestamps when present. Open posts contain an approximate
+map point rounded to two decimal degrees and a generic area label. They do not
+contain the household phone, exact coordinates, or pickup address.
+
+### `posts/{postId}/private/details`
+
+The private details document contains `householdName`, `householdPhone`,
+exact `latitude`/`longitude`, `address`, and `updatedAt`. Only the household
+owner and the provider recorded as `acceptedProviderUid` can read it, with
+Firestore rules enforcing that boundary. The owner writes this document in the
+same batch as a new post. A provider can load it only after an offer has been
+accepted. Legacy posts are not migrated automatically: the household sees an
+in-app prompt in Collection History and explicitly confirms moving the old
+fields before the app removes them from the public document.
 
 ### `posts/{postId}/offers/{offerId}`
 
@@ -117,8 +141,18 @@ is checked by the security rules.
 Fields written by notification flows include `fromUid`, `toUid`,
 `toUsername`, `message`, optional `postId`, `read`, and `sentAt`. A notification
 is addressed to a UID; a post-created provider notification uses a stable
-document ID derived from the post ID and provider UID. This is an in-app
-notification document, not a Firebase Cloud Messaging push notification.
+document ID derived from the post ID and provider UID. The app always stores
+the in-app record in Firestore. A created record also triggers
+`functions/src/index.ts`, which sends a generic Android FCM push to registered
+device tokens. Push delivery is not active in production until the function is
+deployed and the project is configured for Cloud Functions.
+
+### `appConfig/systemSettings`
+
+The administrator's material categories, measurement units, and cancellation
+reasons are saved as arrays in this shared Firestore document, with
+`updatedAt` and `updatedByUid`. Approved accounts can read the settings;
+only an administrator can create or change them.
 
 ### `favorites/{favoriteId}`
 

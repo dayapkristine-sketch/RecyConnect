@@ -5,6 +5,7 @@ import '../../models/user_model.dart';
 import '../../providers/app_provider.dart';
 import '../../providers/post_store.dart';
 import '../../services/firebase_service.dart';
+import '../../services/push_notification_service.dart';
 import '../../widgets/app_background.dart';
 import 'register_page.dart';
 import 'biometric_verification_page.dart';
@@ -65,6 +66,12 @@ class _LoginPageState extends State<LoginPage> {
     }
     final user = app.currentUser!;
     await context.read<PostStore>().loadForCurrentUser();
+    final settingsError = await app.loadSystemSettings();
+    if (!mounted) return;
+    if (settingsError != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(settingsError)));
+    }
     if (!mounted) return;
     final biometricVerified = await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => const BiometricVerificationPage()),
@@ -78,6 +85,15 @@ class _LoginPageState extends State<LoginPage> {
         const SnackBar(content: Text('Identity verification was cancelled.')),
       );
       return;
+    }
+    final pushUid = user.firebaseUid ?? FirebaseService.auth.currentUser?.uid;
+    if (pushUid != null) {
+      final pushError = await PushNotificationService.startForUser(pushUid);
+      if (!mounted) return;
+      if (pushError != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(pushError)));
+      }
     }
     if (user.role == UserRole.admin) {
       final loadError = await app.loadUsersFromFirebase();

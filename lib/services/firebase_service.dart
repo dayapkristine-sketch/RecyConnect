@@ -15,6 +15,58 @@ class FirebaseService {
   static final FirebaseFirestore db = FirebaseFirestore.instance;
   static final FirebaseStorage storage = FirebaseStorage.instance;
 
+  static Future<Map<String, List<String>>?> loadSystemSettings() async {
+    final snapshot = await db
+        .collection('appConfig')
+        .doc('systemSettings')
+        .get();
+    if (!snapshot.exists) return null;
+    final data = snapshot.data()!;
+    return {
+      'materialCategories': _stringList(data, 'materialCategories'),
+      'measurementUnits': _stringList(data, 'measurementUnits'),
+      'cancellationReasons': _stringList(data, 'cancellationReasons'),
+    };
+  }
+
+  static Stream<Map<String, List<String>>?> watchSystemSettings() => db
+      .collection('appConfig')
+      .doc('systemSettings')
+      .snapshots()
+      .map((snapshot) {
+        if (!snapshot.exists) return null;
+        final data = snapshot.data()!;
+        return {
+          'materialCategories': _stringList(data, 'materialCategories'),
+          'measurementUnits': _stringList(data, 'measurementUnits'),
+          'cancellationReasons': _stringList(data, 'cancellationReasons'),
+        };
+      });
+
+  static List<String> _stringList(Map<String, dynamic> data, String key) {
+    final value = data[key];
+    if (value is! List || value.any((item) => item is! String)) {
+      throw StateError('The system setting "$key" is invalid.');
+    }
+    return value.cast<String>();
+  }
+
+  static Future<void> saveSystemSettings({
+    required List<String> materialCategories,
+    required List<String> measurementUnits,
+    required List<String> cancellationReasons,
+  }) async {
+    final uid = auth.currentUser?.uid;
+    if (uid == null) throw StateError('An administrator must be signed in.');
+    await db.collection('appConfig').doc('systemSettings').set({
+      'materialCategories': materialCategories,
+      'measurementUnits': measurementUnits,
+      'cancellationReasons': cancellationReasons,
+      'updatedAt': FieldValue.serverTimestamp(),
+      'updatedByUid': uid,
+    });
+  }
+
   static String _role(UserRole value) => value.name;
   static String _idType(IdType value) => value.name;
 
@@ -50,7 +102,6 @@ class FirebaseService {
       'status': user.status.name,
       'createdAt': FieldValue.serverTimestamp(),
       'lastActive': FieldValue.serverTimestamp(),
-      'failedLoginAttempts': 0,
       'documentsSubmitted': false,
       'idDocumentName': user.idDocument?.name,
       'idBackDocumentName': user.idBackDocument?.name,

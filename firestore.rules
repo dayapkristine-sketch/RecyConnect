@@ -30,6 +30,35 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'approved';
     }
 
+    function safePublicPost(data) {
+      return data.schemaVersion == 2 &&
+        data.keys().hasOnly([
+          'schemaVersion', 'householdUid', 'householdUsername', 'householdName',
+          'material', 'quantity', 'unit', 'areaLabel', 'approxLatitude',
+          'approxLongitude', 'scheduleLabel', 'scheduledAt', 'notes',
+          'photoUrl', 'priceRequested', 'highValue', 'anonymous', 'status',
+          'acceptedOfferId', 'acceptedProviderUid', 'collectorUsername',
+          'cancelReason', 'cancelledBy', 'completedAt', 'createdAt'
+        ]) &&
+        data.anonymous is bool &&
+        data.householdName ==
+          (data.anonymous ? 'Anonymous household' : 'Household') &&
+        data.approxLatitude is number &&
+        data.approxLongitude is number;
+    }
+
+    function safePrivatePostDetails(data) {
+      return data.keys().hasOnly([
+          'householdName', 'householdPhone', 'latitude', 'longitude',
+          'address', 'updatedAt'
+        ]) &&
+        data.householdName is string &&
+        data.householdPhone is string &&
+        data.latitude is number &&
+        data.longitude is number &&
+        data.address is string;
+    }
+
     match /users/{uid} {
       // Approved provider directory entries are readable so households can
       // notify every collector and junkshop when a post is created.
@@ -57,6 +86,18 @@ service cloud.firestore {
            'idFrontDocumentSize', 'idBackDocumentSize', 'permitDocumentSize'
          ]));
       allow delete: if isAdmin();
+
+      match /devices/{deviceId} {
+        allow read: if isOwner(uid) || isAdmin();
+        allow create, update: if isOwner(uid) &&
+          request.resource.data.keys().hasOnly([
+            'token', 'platform', 'updatedAt'
+          ]) &&
+          request.resource.data.platform == 'android' &&
+          request.resource.data.token is string &&
+          request.resource.data.token.size() <= 4096;
+        allow delete: if isOwner(uid) || isAdmin();
+      }
 
       match /ratings/{raterUid} {
         allow read: if isApprovedMember() || isAdmin();
@@ -104,19 +145,91 @@ service cloud.firestore {
     match /posts/{postId} {
       allow read: if isAdmin() ||
         (isApprovedMember() &&
-         (resource.data.status == 'posted' ||
-          resource.data.householdUid == request.auth.uid ||
-          resource.data.acceptedProviderUid == request.auth.uid));
+         (resource.data.householdUid == request.auth.uid ||
+          resource.data.acceptedProviderUid == request.auth.uid)) ||
+        (isApprovedProvider() &&
+         resource.data.status == 'posted' &&
+         resource.data.schemaVersion == 2);
       allow create: if isApprovedMember() &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'household' &&
-        request.resource.data.householdUid == request.auth.uid;
+        request.resource.data.householdUid == request.auth.uid &&
+        safePublicPost(request.resource.data) &&
+        safePrivatePostDetails(
+          getAfter(/databases/$(database)/documents/posts/$(postId)/private/details).data
+        );
       allow update: if isAdmin() ||
-        (signedIn() &&
+        (isApprovedMember() &&
          request.resource.data.householdUid == resource.data.householdUid &&
-         (resource.data.householdUid == request.auth.uid ||
-          resource.data.acceptedProviderUid == request.auth.uid));
+         (
+           (resource.data.householdUid == request.auth.uid &&
+            (
+             (safePublicPost(request.resource.data) &&
+              safePrivatePostDetails(
+                getAfter(/databases/$(database)/documents/posts/$(postId)/private/details).data
+              ) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'schemaVersion', 'householdUid', 'householdUsername',
+                'householdName', 'material', 'quantity', 'unit', 'areaLabel',
+                'approxLatitude', 'approxLongitude', 'scheduleLabel',
+                'scheduledAt', 'notes', 'photoUrl', 'priceRequested',
+                'highValue', 'anonymous', 'status', 'acceptedOfferId',
+                'acceptedProviderUid', 'collectorUsername', 'cancelReason',
+                'cancelledBy', 'completedAt', 'createdAt', 'householdPhone',
+                'latitude', 'longitude', 'address'
+              ])) ||
+             (resource.data.schemaVersion != 2 &&
+              request.resource.data.schemaVersion == resource.data.schemaVersion &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'householdName', 'householdPhone', 'latitude', 'longitude',
+                'address', 'material', 'quantity', 'unit', 'scheduleLabel',
+                'scheduledAt', 'notes', 'photoUrl', 'priceRequested',
+                'highValue', 'anonymous', 'status', 'acceptedOfferId',
+                'acceptedProviderUid', 'collectorUsername', 'cancelReason',
+                'cancelledBy', 'completedAt', 'createdAt'
+              ]))
+            )) ||
+           (resource.data.acceptedProviderUid == request.auth.uid &&
+            request.resource.data.schemaVersion == resource.data.schemaVersion &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'collectorUsername', 'cancelReason', 'cancelledBy',
+              'completedAt'
+            ]))
+         ));
       allow delete: if isAdmin() ||
-        (signedIn() && resource.data.householdUid == request.auth.uid);
+        (isApprovedMember() && resource.data.householdUid == request.auth.uid);
+
+      match /private/{detailId} {
+        allow read: if isAdmin() ||
+          (isApprovedMember() &&
+           (get(/databases/$(database)/documents/posts/$(postId)).data.householdUid == request.auth.uid ||
+            get(/databases/$(database)/documents/posts/$(postId)).data.acceptedProviderUid == request.auth.uid));
+        allow create, update: if detailId == 'details' &&
+          isApprovedMember() &&
+          getAfter(/databases/$(database)/documents/posts/$(postId)).data.householdUid == request.auth.uid &&
+          getAfter(/databases/$(database)/documents/posts/$(postId)).data.schemaVersion == 2 &&
+          safePrivatePostDetails(request.resource.data);
+        allow delete: if isAdmin() ||
+          (isApprovedMember() &&
+           get(/databases/$(database)/documents/posts/$(postId)).data.householdUid == request.auth.uid);
+      }
+    }
+
+    match /appConfig/{configId} {
+      allow read: if isApprovedMember() || isAdmin();
+      allow create, update: if configId == 'systemSettings' &&
+        isAdmin() &&
+        request.resource.data.keys().hasOnly([
+          'materialCategories', 'measurementUnits', 'cancellationReasons',
+          'updatedAt', 'updatedByUid'
+        ]) &&
+        request.resource.data.materialCategories is list &&
+        request.resource.data.measurementUnits is list &&
+        request.resource.data.cancellationReasons is list &&
+        request.resource.data.materialCategories.size() <= 50 &&
+        request.resource.data.measurementUnits.size() <= 50 &&
+        request.resource.data.cancellationReasons.size() <= 50 &&
+        request.resource.data.updatedByUid == request.auth.uid;
+      allow delete: if isAdmin();
     }
 
     match /posts/{postId}/offers/{offerId} {
@@ -125,7 +238,8 @@ service cloud.firestore {
          resource.data.providerUid == request.auth.uid || isAdmin());
       allow create: if isApprovedProvider() &&
         request.resource.data.providerUid == request.auth.uid &&
-        get(/databases/$(database)/documents/posts/$(postId)).data.status == 'posted';
+        get(/databases/$(database)/documents/posts/$(postId)).data.status == 'posted' &&
+        get(/databases/$(database)/documents/posts/$(postId)).data.schemaVersion == 2;
       allow update: if isAdmin() ||
         (signedIn() &&
          get(/databases/$(database)/documents/posts/$(postId)).data.householdUid == request.auth.uid &&

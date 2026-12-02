@@ -62,9 +62,9 @@ class AdminHomeTab extends StatelessWidget {
                 children: [
                   _stat(
                     context,
-                    'Suspicious',
-                    app.suspiciousUsers.length,
-                    Icons.security_outlined,
+                    'Open reports',
+                    app.openReportCount,
+                    Icons.flag_outlined,
                     Colors.redAccent,
                   ),
                   const SizedBox(width: 12),
@@ -132,7 +132,7 @@ class AdminHomeTab extends StatelessWidget {
                   ServiceTile(
                     icon: Icons.security_outlined,
                     label: 'Security',
-                    badge: app.suspiciousUsers.length,
+                    badge: app.countStatus(AccountStatus.suspended),
                     onTap: () => onNavigate(1),
                   ),
                   ServiceTile(

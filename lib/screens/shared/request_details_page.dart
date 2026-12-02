@@ -141,7 +141,11 @@ class _RequestDetailsPageState extends State<RequestDetailsPage> {
     final me = context.watch<AppProvider>().currentUser;
     final post = widget.post;
     final isMine = me != null && post.collectorUsername == me.username;
-    final revealed = isMine; // exact pin + contact only after acceptance
+    final canSeePrivateDetails =
+        me != null &&
+        (post.householdUid == me.firebaseUid ||
+            post.acceptedProviderUid == me.firebaseUid);
+    final revealed = canSeePrivateDetails && post.privateDetailsLoaded;
     final km = distanceKm(widget.loc.point, post.location);
     final myOffer = post.offerBy(me?.username ?? '');
 
@@ -340,33 +344,40 @@ class _RequestDetailsPageState extends State<RequestDetailsPage> {
               ),
             ),
           ] else if (post.status == PostStatus.accepted && isMine) ...[
-            const Text(
-              'Household contact',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 10),
-            Card(
-              margin: EdgeInsets.zero,
-              child: ListTile(
-                leading: Icon(Icons.person, color: AppTheme.brand(context)),
-                title: Text(post.displayHouseholdName),
-                subtitle: Text(post.householdPhone),
-                trailing: IconButton(
-                  icon: const Icon(Icons.call),
-                  onPressed: () => callPhone(context, post.householdPhone),
+            if (!post.privateDetailsLoaded)
+              Text(
+                post.privateDetailsError ?? 'Loading private pickup details...',
+                style: TextStyle(color: AppTheme.muted(context)),
+              )
+            else ...[
+              const Text(
+                'Household contact',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 10),
+              Card(
+                margin: EdgeInsets.zero,
+                child: ListTile(
+                  leading: Icon(Icons.person, color: AppTheme.brand(context)),
+                  title: Text(post.displayHouseholdName),
+                  subtitle: Text(post.householdPhone),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.call),
+                    onPressed: () => callPhone(context, post.householdPhone),
+                  ),
                 ),
               ),
-            ),
-            if (post.acceptedOffer != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  'Agreed offer: ${post.acceptedOffer!.label}',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+              if (post.acceptedOffer != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    'Agreed offer: ${post.acceptedOffer!.label}',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
                 ),
-              ),
-            const SizedBox(height: 14),
-            JobActions(post: post, loc: widget.loc),
+              const SizedBox(height: 14),
+              JobActions(post: post, loc: widget.loc),
+            ],
           ] else if (post.status == PostStatus.accepted)
             const Text('This request was accepted by another collector.')
           else ...[
