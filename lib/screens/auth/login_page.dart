@@ -86,6 +86,8 @@ class _LoginPageState extends State<LoginPage> {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(loadError)));
       }
+      await app.loadActivityLogs();
+      if (!mounted) return;
       app.startAdminUserSync();
     }
     Navigator.of(context).pushReplacement(

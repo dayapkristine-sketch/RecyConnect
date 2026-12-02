@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/recyclable_post.dart';
@@ -52,6 +53,22 @@ class _PostChatPageState extends State<PostChatPage> {
     _controller.clear();
   }
 
+  Future<void> _sendPhoto() async {
+    final user = context.read<AppProvider>().currentUser;
+    if (user == null) return;
+    final file = await ImagePicker().pickImage(source: ImageSource.gallery);
+    if (file == null || !mounted) return;
+    final error = await context.read<PostStore>().sendPostPhotoMessage(
+      post: widget.post,
+      fromUsername: user.username,
+      fromName: user.fullName,
+      bytes: await file.readAsBytes(),
+      recipientUsername: widget.recipientUsername,
+    );
+    if (!mounted || error == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = context.watch<AppProvider>().currentUser;
@@ -99,6 +116,18 @@ class _PostChatPageState extends State<PostChatPage> {
                                 ),
                                 const SizedBox(height: 4),
                                 Text(message.text),
+                                if (message.photoUrl != null) ...[
+                                  const SizedBox(height: 8),
+                                  Image.network(
+                                    message.photoUrl!,
+                                    width: 220,
+                                    height: 160,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) => const Text(
+                                      'Photo unavailable',
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                           ),
@@ -112,6 +141,11 @@ class _PostChatPageState extends State<PostChatPage> {
               padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
               child: Row(
                 children: [
+                  IconButton(
+                    onPressed: _sendPhoto,
+                    tooltip: 'Send photo',
+                    icon: const Icon(Icons.photo_library_outlined),
+                  ),
                   Expanded(
                     child: TextField(
                       controller: _controller,

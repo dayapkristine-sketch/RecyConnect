@@ -1,5 +1,15 @@
 # RecyConnect
 
+## Documentation
+
+The source-grounded study notes are organized in [`docs/`](docs/README.md):
+
+- [System overview and development](docs/system-overview.md)
+- [Architecture and Firebase data model](docs/architecture-and-data.md)
+- [User workflows](docs/workflows.md)
+- [Security, deployment, testing, and limitations](docs/security-deployment-testing.md)
+- [System defense notes and sample Q&A](docs/defense-notes.md)
+
 RecyConnect is a Flutter mobile and web application that connects households,
 scrap collectors, junk shops, and administrators for community recycling.
 Users can publish recyclable-material pickup requests, receive offers, agree on
@@ -33,8 +43,9 @@ Implemented backend services:
 Registration identity documents and business permits are uploaded to Firebase
 Storage, while their names, sizes, and download URLs are saved in Firestore.
 Firebase Storage must first be initialized from the Firebase Console for this
-upload flow to work. Profile photos and recyclable-item photos are still local
-previews and are not yet uploaded.
+upload flow to work. Recyclable-item photos are uploaded under the owning
+household, and accepted-conversation photos are uploaded under the protected
+conversation path. Firestore stores only secure download references.
 
 ## Main features
 
@@ -52,13 +63,17 @@ previews and are not yet uploaded.
 - Receive, compare, accept, or decline collector/junk-shop offers.
 - Offers are stored in Firestore and are reloaded for the household after a
   refresh; accepted providers can continue the same conversation.
-- Every approved collector and junk shop is notified when a post is created,
-  including ordinary/low-value materials.
+- The app attempts to create an in-app notification for each approved
+  collector and junk shop when a post is created, including ordinary/low-value
+  materials; failed fan-out may be retried on a later authenticated session.
 - Message the selected provider in real time after an offer is accepted;
   direct conversation metadata and messages are durable across devices.
-- View notifications, collection history, ratings, reports, and regular
-  contacts (Suki).
-- Edit profile information and log out securely.
+- Share recyclable-item photos in accepted conversations; message records keep
+  timestamps, read state, and Firebase Storage references.
+- View notifications, collection history, and regular contacts (Suki).
+- Use the rating/report screens and edit profile information; these are
+  currently local app state and do not sync across devices.
+- Log out of Firebase.
 
 ### Collector / junk shop
 
@@ -72,16 +87,20 @@ previews and are not yet uploaded.
 - View accepted jobs and collection history.
 - Contact households through protected in-app messaging.
 - Save regular contacts and receive notifications.
-- Edit profile information and log out securely.
+- Edit profile information (currently in-memory) and sign out of Firebase.
 
 ### Administrator
 
 - Review pending registrations.
-- View account information and submitted document previews while the
-  registration session is available.
-- Approve, reject, suspend, reactivate, or delete accounts.
-- Clear temporary account security locks.
-- Review reports and ratings.
+- View account information and submitted document previews when the document
+  metadata is present and Firebase Storage rules allow access.
+- Approve, reject, suspend, reactivate, change roles, or delete Firestore
+  profile documents. Deletion does not remove the Firebase Auth account or
+  Storage files.
+- Clear app-state lock indicators; the active Firebase login flow does not
+  implement durable server-side account lockouts.
+- Review reports and ratings currently held in app state; these records are
+  not persisted to Firestore by the current UI flows.
 - View dashboard activity and account statistics.
 - Configure visible material categories and cancellation reasons in the app
   state.
@@ -182,6 +201,7 @@ lastActive: server timestamp             timestamp
 | `directConversations/{id}` | Durable direct-chat membership and last update | Conversation participants |
 | `conversations/{id}/messages` | Direct and post-related messages | Message participants or admin |
 | `notifications` | User-specific notifications | Recipient or admin actions |
+| `activityLogs` | Append-only security and administrative activity records | Admin reads; signed-in actor creates only their own record |
 | `favorites` | Suki / regular contacts | Owner or administrator |
 | `reports` | User reports and moderation records | Reporter and administrators |
 
@@ -190,6 +210,8 @@ New registrations use `users`. The admin directory also reads the legacy
 singular `user` collection so existing records remain visible during migration;
 new writes and account-management updates continue to use `users`. Move legacy
 documents to `users` with the correct Firebase Auth UID when convenient.
+The app's rating and report screens do not currently write rating/report
+records to Firestore even though rules include a `reports` path.
 
 ## Uploaded images and documents
 
@@ -197,8 +219,10 @@ documents to `users` with the correct Firebase Auth UID when convenient.
 
 The registration page accepts two valid-ID files (front and back) together,
 plus a business permit for junk-shop accounts. JPG, JPEG, PNG, PDF, DOC, and
-DOCX files are limited to 5 MB each. Household posts and profile editing also allow image selection. The
-Registration documents are uploaded to Firebase Storage after the user account
+DOCX files are limited to 5 MB each. Household posts and profile editing also
+allow image selection. Post photos and accepted-conversation photos are
+uploaded to Firebase Storage after the related record is saved. The
+registration documents are uploaded to Firebase Storage after the user account
 is created. Firestore stores only document metadata and download URLs; binary
 files are not placed directly inside Firestore documents.
 
@@ -264,19 +288,27 @@ continued Storage access, even though a no-cost usage quota may still apply.
 - Password reset uses Firebase's reset-email flow. Gmail delivery also
   requires Email/Password Authentication and the reset email template/provider
   to be enabled in the Firebase Console; users are told to check spam.
-- A user's role and approval status are controlled by administrator rules.
+- Users cannot update their own role or approval status after profile creation.
+  However, the current user-create rule does not require the initial status to
+  be `pending`; harden that rule before relying on administrator approval as a
+  security boundary.
 - Users cannot self-register as administrators.
 - Firestore rules deny all unmatched paths by default.
 - Profiles are keyed by Firebase UID rather than a user-entered username.
 - Messages are restricted to their sender and recipient.
 - Notifications are restricted to their recipient.
-- Every new household post creates notifications for all approved collector and
-  junk-shop profiles; the provider dashboards also receive the post through a
-  Firestore real-time listener.
-- Reports are restricted to the reporter and administrators.
-- Provider access to exact pickup details is restricted by the collection flow.
+- Every new household post attempts to create notifications for approved
+  collector and junk-shop profiles; the provider dashboards also receive posts
+  through a Firestore real-time listener.
+- Firestore rules define reporter/admin access for `reports`, but the current
+  report workflow is in-memory and does not create Firestore report records.
+- The UI displays an approximate pickup point before acceptance, but the
+  Firestore rule permits signed-in users to read the full posted document,
+  including exact coordinates and contact fields. The UI mask is not
+  field-level data protection.
 - Household identity can be displayed anonymously before offer acceptance.
-- Failed-login tracking and temporary lock handling are supported in the app.
+- App-state failed-login counters and temporary lock handling exist, but are
+  not durable or server-enforced across sessions/devices.
 - Device biometrics use the operating system prompt and never store fingerprint
   images, biometric templates, or passwords. Users can continue with their
   Firebase password when biometrics are unavailable or not enrolled.
@@ -351,27 +383,30 @@ to the configured Firebase project when the device has internet access.
 
 ### Will the app work on different devices?
 
-Yes, the installed APK can be used on multiple Android devices and those
-devices can share the same Firebase Authentication accounts and Firestore
-records. This means that approved users, posts, offers, messages, notifications,
-favorites, reports, and profile fields can be synchronized between devices.
+Yes, installed copies using the same Firebase project can share Firebase
+Authentication accounts and records the app persists to Firestore: user
+profiles as written by registration/admin flows, posts, offers, messages,
+notifications, favorites, and activity-log records. Reports, ratings, profile
+edits, and admin material/cancellation settings are not currently persisted by
+their UI workflows and therefore should not be described as synchronized.
 
 Before distributing the APK, confirm that the Firebase project is configured,
 Email/Password Authentication is enabled, the Firestore database exists,
 `firestore.rules` is deployed, and each device can connect to the internet.
 Device-specific items are not shared: biometric enrollment, theme preference,
-cached map tiles, and the currently selected registration documents remain
-local to each device. The current APK is connected to Firebase, but it is not
-an automatically published public app; users still need the APK file or a
-store-distributed build installed on their devices.
+cached map tiles, and registration documents selected but not yet uploaded
+remain local to that device. The current APK is connected to Firebase, but it
+is not an automatically published public app; users still need the APK file or
+a store-distributed build installed on their devices.
 
 Before sharing a release with testers, verify:
 
 1. A new user can register and receive an email verification message.
 2. An administrator can approve the account and the approved user can sign in.
 3. Household, collector, junk-shop, and administrator role restrictions work.
-4. Posts, offers, messages, notifications, reports, and profile changes appear
-   in Firestore after synchronization.
+4. Posts, offers, messages, notifications, favorites, and activity-log records
+   appear in Firestore; explain that reports, ratings, and profile edits are
+   not currently persisted by their app flows.
 5. Logout clears the session, and biometric verification offers password
    fallback when biometrics are unavailable or cancelled.
 6. The app behaves safely with Wi-Fi disabled and then reconnects.
@@ -399,6 +434,9 @@ the app never receives or stores the user's fingerprint or face data.
 The login sequence is: Firebase email/password authentication, administrator
 approval check, email verification check, then device biometric verification.
 Biometrics never replace Firebase authentication or email verification.
+Restoring an existing Firebase session after refresh routes directly to the
+dashboard without repeating the login biometric step; the admin activity tab
+has its own biometric gate.
 
 On Android, the device must have a secure screen lock and at least one enrolled
 fingerprint or other supported biometric. If biometrics are unavailable,

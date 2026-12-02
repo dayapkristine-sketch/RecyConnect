@@ -1,6 +1,6 @@
-import 'package:flutter/material.dart';
-
 import 'dart:async';
+
+import 'package:flutter/material.dart';
 
 import 'package:firebase_auth/firebase_auth.dart';
 
@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/activity_log.dart';
 import '../models/feedback_model.dart';
+import '../models/recyclable_post.dart';
 import '../models/user_model.dart';
 import '../services/firebase_service.dart';
 
@@ -34,6 +35,7 @@ class AppProvider extends ChangeNotifier {
     'Cardboard',
     'Appliances',
   ];
+  final List<String> measurementUnits = [...kMeasurementUnits];
   final List<String> cancellationReasons = [
     'Household not available',
     'Collector cannot make it',
@@ -43,6 +45,19 @@ class AppProvider extends ChangeNotifier {
 
   void _log(LogType type, String message) {
     logs.insert(0, ActivityLog(type: type, message: message));
+    unawaited(FirebaseService.saveActivityLog(type: type, message: message));
+  }
+
+  Future<String?> loadActivityLogs() async {
+    try {
+      logs
+        ..clear()
+        ..addAll(await FirebaseService.loadActivityLogs());
+      notifyListeners();
+      return null;
+    } catch (error) {
+      return 'Could not load activity logs from Firebase: $error';
+    }
   }
 
   Future<void> loadTheme() async {

@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 
 import '../models/user_model.dart';
+import '../models/activity_log.dart';
 
 class FirebaseService {
   FirebaseService._();
@@ -208,6 +209,41 @@ class FirebaseService {
   }
 
   static Future<void> signOut() => auth.signOut();
+
+  static Future<void> saveActivityLog({
+    required LogType type,
+    required String message,
+  }) async {
+    final actorUid = auth.currentUser?.uid;
+    if (actorUid == null) return;
+    await db.collection('activityLogs').add({
+      'actorUid': actorUid,
+      'type': type.name,
+      'message': message,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  static Future<List<ActivityLog>> loadActivityLogs({int limit = 200}) async {
+    final snapshot = await db
+        .collection('activityLogs')
+        .orderBy('createdAt', descending: true)
+        .limit(limit)
+        .get();
+    return snapshot.docs.map((doc) {
+      final data = doc.data();
+      final type = LogType.values.firstWhere(
+        (value) => value.name == data['type'],
+        orElse: () => LogType.settings,
+      );
+      final timestamp = data['createdAt'];
+      return ActivityLog(
+        type: type,
+        message: (data['message'] as String?) ?? 'Activity recorded',
+        time: timestamp is Timestamp ? timestamp.toDate() : null,
+      );
+    }).toList();
+  }
 
   static Future<void> updateProfile({
     required String uid,

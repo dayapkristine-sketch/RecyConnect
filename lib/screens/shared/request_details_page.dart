@@ -150,17 +150,29 @@ class _RequestDetailsPageState extends State<RequestDetailsPage> {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          if (post.photo != null)
+          if (post.photo != null || post.photoUrl != null)
             ClipRRect(
               borderRadius: BorderRadius.circular(16),
-              child: Image.memory(
-                post.photo!,
-                height: 200,
-                width: double.infinity,
-                fit: BoxFit.cover,
-              ),
+              child: post.photo != null
+                  ? Image.memory(
+                      post.photo!,
+                      height: 200,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                    )
+                  : Image.network(
+                      post.photoUrl!,
+                      height: 200,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => const SizedBox(
+                        height: 200,
+                        child: Center(child: Icon(Icons.broken_image_outlined)),
+                      ),
+                    ),
             ),
-          if (post.photo != null) const SizedBox(height: 16),
+          if (post.photo != null || post.photoUrl != null)
+            const SizedBox(height: 16),
           Row(
             children: [
               Expanded(

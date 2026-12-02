@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../../providers/app_provider.dart';
@@ -45,6 +46,21 @@ class _DirectChatPageState extends State<DirectChatPage> {
     _controller.clear();
   }
 
+  Future<void> _sendPhoto() async {
+    final user = context.read<AppProvider>().currentUser;
+    if (user == null) return;
+    final file = await ImagePicker().pickImage(source: ImageSource.gallery);
+    if (file == null || !mounted) return;
+    final error = await context.read<PostStore>().sendDirectPhotoMessage(
+      fromUsername: user.username,
+      fromName: user.fullName,
+      toUsername: widget.otherUsername,
+      bytes: await file.readAsBytes(),
+    );
+    if (!mounted || error == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = context.watch<AppProvider>().currentUser;
@@ -76,7 +92,25 @@ class _DirectChatPageState extends State<DirectChatPage> {
                               : null,
                           child: Padding(
                             padding: const EdgeInsets.all(12),
-                            child: Text(message.text),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (message.text.isNotEmpty) Text(message.text),
+                                if (message.photoUrl != null) ...[
+                                  if (message.text.isNotEmpty)
+                                    const SizedBox(height: 8),
+                                  Image.network(
+                                    message.photoUrl!,
+                                    width: 220,
+                                    height: 160,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) => const Text(
+                                      'Photo unavailable',
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
                           ),
                         ),
                       );
@@ -88,6 +122,11 @@ class _DirectChatPageState extends State<DirectChatPage> {
               padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
               child: Row(
                 children: [
+                  IconButton(
+                    onPressed: _sendPhoto,
+                    tooltip: 'Send photo',
+                    icon: const Icon(Icons.photo_library_outlined),
+                  ),
                   Expanded(
                     child: TextField(
                       controller: _controller,

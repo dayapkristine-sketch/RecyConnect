@@ -193,6 +193,7 @@ class _SessionGateState extends State<_SessionGate> {
         // same after a browser/app refresh so approved users are not missing
         // from the Users and Approvals screens after session restoration.
         await app.loadUsersFromFirebase();
+        await app.loadActivityLogs();
         app.startAdminUserSync();
       }
     }

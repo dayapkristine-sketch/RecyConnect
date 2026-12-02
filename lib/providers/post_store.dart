@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -162,6 +163,14 @@ class PostStore extends ChangeNotifier {
     required String text,
     String? recipientUsername,
   }) {
+    if (post.status != PostStatus.accepted) {
+      return 'Messaging becomes available after an offer is accepted.';
+    }
+    final acceptedUsername = post.acceptedOffer?.collectorUsername;
+    if (fromUsername != post.householdUsername &&
+        fromUsername != acceptedUsername) {
+      return 'Only the household and accepted provider can use this conversation.';
+    }
     final clean = text.trim();
     if (clean.isEmpty) return 'Message cannot be empty.';
     final toUsername =
@@ -190,6 +199,47 @@ class PostStore extends ChangeNotifier {
     );
     notifyListeners();
     return null;
+  }
+
+  Future<String?> sendPostPhotoMessage({
+    required RecyclablePost post,
+    required String fromUsername,
+    required String fromName,
+    required Uint8List bytes,
+    String? recipientUsername,
+  }) async {
+    if (post.status != PostStatus.accepted) {
+      return 'Messaging becomes available after an offer is accepted.';
+    }
+    final acceptedUsername = post.acceptedOffer?.collectorUsername;
+    if (fromUsername != post.householdUsername &&
+        fromUsername != acceptedUsername) {
+      return 'Only the household and accepted provider can use this conversation.';
+    }
+    final toUsername = recipientUsername ??
+        (fromUsername == post.householdUsername
+            ? acceptedUsername
+            : post.householdUsername);
+    if (toUsername == null || toUsername.isEmpty) {
+      return 'The accepted provider could not be identified.';
+    }
+    final message = PostMessage(
+      id: newId('message'),
+      postId: post.id,
+      fromUsername: fromUsername,
+      fromName: fromName,
+      toUsername: toUsername,
+      text: '',
+    );
+    try {
+      await _savePostMessage(message, photoBytes: bytes);
+      _messages.add(message);
+      _notify(toUsername, 'New photo from $fromName about ${post.material}.', postId: post.id);
+      notifyListeners();
+      return null;
+    } catch (error) {
+      return 'Could not upload the photo. Please try again. $error';
+    }
   }
 
   List<DirectMessage> directMessagesFor(
@@ -232,6 +282,53 @@ class PostStore extends ChangeNotifier {
     _notify(toUsername, 'New message from $fromName.');
     notifyListeners();
     return null;
+  }
+
+  Future<String?> sendDirectPhotoMessage({
+    required String fromUsername,
+    required String fromName,
+    required String toUsername,
+    required Uint8List bytes,
+  }) async {
+    if (fromUsername == toUsername) return 'You cannot message yourself.';
+    final message = DirectMessage(
+      id: newId('direct-message'),
+      fromUsername: fromUsername,
+      fromName: fromName,
+      toUsername: toUsername,
+      text: '',
+    );
+    try {
+      await _saveDirectMessage(message, photoBytes: bytes);
+      _directMessages.add(message);
+      _notify(toUsername, 'New photo from $fromName.');
+      notifyListeners();
+      return null;
+    } catch (error) {
+      return 'Could not upload the photo. Please try again. $error';
+    }
+  }
+
+  Future<void> markPostMessagesRead(String postId) async {
+    final uid = _uid;
+    if (uid == null) return;
+    final snapshot = await _db
+        .collection('conversations')
+        .doc(postId)
+        .collection('messages')
+        .where('toUid', isEqualTo: uid)
+        .where('read', isEqualTo: false)
+        .get();
+    final batch = _db.batch();
+    for (final doc in snapshot.docs) {
+      batch.update(doc.reference, {'read': true});
+    }
+    if (snapshot.docs.isNotEmpty) await batch.commit();
+    for (final message in _messages.where((m) => m.postId == postId &&
+        m.toUsername == _username)) {
+      message.read = true;
+    }
+    notifyListeners();
   }
 
   Future<String?> sendOffer(
@@ -582,6 +679,8 @@ class PostStore extends ChangeNotifier {
             fromName: (data['fromName'] as String?) ?? '',
             toUsername: (data['toUsername'] as String?) ?? '',
             text: (data['text'] as String?) ?? '',
+            photoUrl: data['photoUrl'] as String?,
+            read: data['read'] == true,
             sentAt: _date(data['sentAt']),
           ),
         );
@@ -667,6 +766,8 @@ class PostStore extends ChangeNotifier {
           fromName: (data['fromName'] as String?) ?? '',
           toUsername: (data['toUsername'] as String?) ?? '',
           text: (data['text'] as String?) ?? '',
+          photoUrl: data['photoUrl'] as String?,
+          read: data['read'] == true,
           sentAt: _date(data['sentAt']),
         );
       }).toList();
@@ -753,6 +854,16 @@ class PostStore extends ChangeNotifier {
     final uid = _uid;
     if (uid == null) return;
     post.householdUid ??= uid;
+    var photoUrl = post.photoUrl;
+    if (post.photo != null) {
+      final path = 'posts/${post.householdUid}/${post.id}/photo.jpg';
+      final ref = FirebaseService.storage.ref(path);
+      await ref.putData(
+        post.photo!,
+        SettableMetadata(contentType: 'image/jpeg'),
+      );
+      photoUrl = await ref.getDownloadURL();
+    }
     await _db.collection('posts').doc(post.id).set({
       'householdUid': post.householdUid,
       'householdUsername': post.householdUsername,
@@ -769,6 +880,7 @@ class PostStore extends ChangeNotifier {
           ? null
           : Timestamp.fromDate(post.scheduledAt!),
       'notes': post.notes,
+      'photoUrl': photoUrl,
       'priceRequested': post.priceRequested,
       'highValue': post.highValue,
       'anonymous': post.anonymous,
@@ -807,10 +919,21 @@ class PostStore extends ChangeNotifier {
         }, SetOptions(merge: true));
   }
 
-  Future<void> _savePostMessage(PostMessage message) async {
+  Future<void> _savePostMessage(
+    PostMessage message, {
+    Uint8List? photoBytes,
+  }) async {
     final uid = _uid;
     if (uid == null) return;
     final toUid = await _uidForUsername(message.toUsername);
+    String? photoUrl;
+    if (photoBytes != null) {
+      final ref = FirebaseService.storage.ref(
+        'messages/${message.postId}/${message.id}.jpg',
+      );
+      await ref.putData(photoBytes, SettableMetadata(contentType: 'image/jpeg'));
+      photoUrl = await ref.getDownloadURL();
+    }
     await _db
         .collection('conversations')
         .doc(message.postId)
@@ -823,11 +946,16 @@ class PostStore extends ChangeNotifier {
           'toUsername': message.toUsername,
           'toUid': toUid,
           'text': message.text,
+          'photoUrl': photoUrl,
+          'read': false,
           'sentAt': Timestamp.fromDate(message.sentAt),
         });
   }
 
-  Future<void> _saveDirectMessage(DirectMessage message) async {
+  Future<void> _saveDirectMessage(
+    DirectMessage message, {
+    Uint8List? photoBytes,
+  }) async {
     final uid = _uid;
     if (uid == null) return;
     final toUid = await _uidForUsername(message.toUsername);
@@ -839,6 +967,14 @@ class PostStore extends ChangeNotifier {
       'memberUsernames': conversationId,
       'updatedAt': Timestamp.fromDate(message.sentAt),
     }, SetOptions(merge: true));
+    String? photoUrl;
+    if (photoBytes != null) {
+      final ref = FirebaseService.storage.ref(
+        'messages/$conversationKey/${message.id}.jpg',
+      );
+      await ref.putData(photoBytes, SettableMetadata(contentType: 'image/jpeg'));
+      photoUrl = await ref.getDownloadURL();
+    }
     await _db
         .collection('conversations')
         .doc(conversationKey)
@@ -851,6 +987,8 @@ class PostStore extends ChangeNotifier {
           'toUsername': message.toUsername,
           'toUid': toUid,
           'text': message.text,
+          'photoUrl': photoUrl ?? message.photoUrl,
+          'read': false,
           'sentAt': Timestamp.fromDate(message.sentAt),
         });
   }
@@ -888,6 +1026,7 @@ class PostStore extends ChangeNotifier {
       scheduleLabel: (data['scheduleLabel'] as String?) ?? '',
       scheduledAt: _date(data['scheduledAt']),
       notes: (data['notes'] as String?) ?? '',
+      photoUrl: data['photoUrl'] as String?,
       priceRequested: data['priceRequested'] == true,
       highValue: data['highValue'] == true,
       anonymous: data['anonymous'] == true,

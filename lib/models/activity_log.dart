@@ -33,8 +33,8 @@ extension LogTypeGroup on LogType {
 }
 
 class ActivityLog {
-  ActivityLog({required this.type, required this.message})
-    : time = DateTime.now();
+  ActivityLog({required this.type, required this.message, DateTime? time})
+    : time = time ?? DateTime.now();
 
   final LogType type;
   final String message;

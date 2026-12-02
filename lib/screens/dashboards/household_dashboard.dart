@@ -732,6 +732,8 @@ class _PostTabState extends State<_PostTab> {
   final _quantityController = TextEditingController();
   final _areaController = TextEditingController();
   final _notesController = TextEditingController();
+  final _customMaterialController = TextEditingController();
+  final _customUnitController = TextEditingController();
   final _picker = ImagePicker();
 
   String? _material;
@@ -745,6 +747,7 @@ class _PostTabState extends State<_PostTab> {
   bool _askPrice = true;
   bool _highValue = false;
   bool _anonymous = false;
+  bool _submitting = false;
 
   @override
   void initState() {
@@ -758,6 +761,8 @@ class _PostTabState extends State<_PostTab> {
     _quantityController.dispose();
     _areaController.dispose();
     _notesController.dispose();
+    _customMaterialController.dispose();
+    _customUnitController.dispose();
     super.dispose();
   }
 
@@ -848,6 +853,7 @@ class _PostTabState extends State<_PostTab> {
 
   // ---------------- submit
   Future<void> _submitPost() async {
+    if (_submitting) return;
     final valid = _formKey.currentState!.validate();
     setState(() => _pinMissing = _pin == null);
     if (!valid || _pin == null) return;
@@ -860,11 +866,15 @@ class _PostTabState extends State<_PostTab> {
     final store = context.read<PostStore>();
     final user = app.currentUser;
     if (user == null) return;
+    setState(() => _submitting = true);
 
     final materials = app.materialCategories;
-    final material = materials.contains(_material)
-        ? _material!
-        : (materials.isNotEmpty ? materials.first : 'Others');
+    final material = _material == 'Other'
+        ? _customMaterialController.text.trim()
+        : (materials.contains(_material)
+              ? _material!
+              : (materials.isNotEmpty ? materials.first : 'Other'));
+    final unit = _unit == 'Other' ? _customUnitController.text.trim() : _unit;
 
     DateTime? when;
     var label = _schedule;
@@ -882,7 +892,7 @@ class _PostTabState extends State<_PostTab> {
         householdPhone: user.phone,
         material: material,
         quantity: double.parse(_quantityController.text.trim()),
-        unit: _unit,
+        unit: unit,
         location: _pin!,
         address: _areaController.text.trim(),
         scheduleLabel: label,
@@ -896,6 +906,7 @@ class _PostTabState extends State<_PostTab> {
     );
     if (!mounted) return;
     if (error != null) {
+      setState(() => _submitting = false);
       _snack(error);
       return;
     }
@@ -908,6 +919,7 @@ class _PostTabState extends State<_PostTab> {
       _date = null;
       _time = null;
       _schedule = 'As soon as possible';
+      _submitting = false;
     });
     _snack('Your post is live. Collectors can now see it.');
     widget.onPosted();
@@ -1039,9 +1051,10 @@ class _PostTabState extends State<_PostTab> {
   Widget build(BuildContext context) {
     // Material types come from the categories the admin manages.
     final materials = context.watch<AppProvider>().materialCategories;
-    final selected = materials.contains(_material)
+    final materialOptions = [...materials, 'Other'];
+    final selected = materialOptions.contains(_material)
         ? _material
-        : (materials.isNotEmpty ? materials.first : null);
+        : (materialOptions.isNotEmpty ? materialOptions.first : null);
 
     return ListView(
       padding: EdgeInsets.zero,
@@ -1064,13 +1077,33 @@ class _PostTabState extends State<_PostTab> {
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.recycling),
                   ),
-                  items: materials
+                  items: materialOptions
                       .map((m) => DropdownMenuItem(value: m, child: Text(m)))
                       .toList(),
                   onChanged: (v) {
-                    if (v != null) setState(() => _material = v);
+                    if (v != null) {
+                      setState(() {
+                        _material = v;
+                        if (v != 'Other') _customMaterialController.clear();
+                      });
+                    }
                   },
                 ),
+                if (selected == 'Other') ...[
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: _customMaterialController,
+                    decoration: const InputDecoration(
+                      labelText: 'Material name',
+                      hintText: 'e.g. broken appliance or special metal',
+                      prefixIcon: Icon(Icons.edit_outlined),
+                    ),
+                    validator: (v) =>
+                        selected == 'Other' && (v == null || v.trim().isEmpty)
+                        ? 'Enter the material name.'
+                        : null,
+                  ),
+                ],
                 const SizedBox(height: 16),
                 _label('Estimated Quantity'),
                 TextFormField(
@@ -1090,14 +1123,45 @@ class _PostTabState extends State<_PostTab> {
                   },
                 ),
                 const SizedBox(height: 8),
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'kg', label: Text('Kilograms')),
-                    ButtonSegment(value: 'pcs', label: Text('Pieces')),
+                DropdownButtonFormField<String>(
+                  initialValue: _unit,
+                  decoration: const InputDecoration(
+                    labelText: 'Unit of measurement',
+                    prefixIcon: Icon(Icons.straighten_outlined),
+                  ),
+                  items: [
+                    ...context.read<AppProvider>().measurementUnits.map(
+                      (unit) =>
+                          DropdownMenuItem(value: unit, child: Text(unit)),
+                    ),
+                    const DropdownMenuItem(
+                      value: 'Other',
+                      child: Text('Other'),
+                    ),
                   ],
-                  selected: {_unit},
-                  onSelectionChanged: (s) => setState(() => _unit = s.first),
+                  onChanged: (value) {
+                    if (value == null) return;
+                    setState(() {
+                      _unit = value;
+                      if (value != 'Other') _customUnitController.clear();
+                    });
+                  },
                 ),
+                if (_unit == 'Other') ...[
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: _customUnitController,
+                    decoration: const InputDecoration(
+                      labelText: 'Custom unit',
+                      hintText: 'e.g. crate or bundle',
+                      prefixIcon: Icon(Icons.edit_outlined),
+                    ),
+                    validator: (v) =>
+                        _unit == 'Other' && (v == null || v.trim().isEmpty)
+                        ? 'Enter the unit of measurement.'
+                        : null,
+                  ),
+                ],
                 const SizedBox(height: 16),
                 _label('Photo (Optional)'),
                 InkWell(
@@ -1228,7 +1292,7 @@ class _PostTabState extends State<_PostTab> {
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
-                    onPressed: _submitPost,
+                    onPressed: _submitting ? null : _submitPost,
                     icon: const Icon(Icons.send),
                     label: const Text('Submit Post'),
                     style: FilledButton.styleFrom(
@@ -1317,6 +1381,11 @@ class _HouseholdPostCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = context.read<PostStore>();
     final muted = TextStyle(fontSize: 12, color: AppTheme.muted(context));
+    final comparableOffers = [...post.offers]
+      ..sort((a, b) => (b.estimatedTotalFor(post) ?? -1).compareTo(
+            a.estimatedTotalFor(post) ?? -1,
+          ));
+    final bestOffer = comparableOffers.isEmpty ? null : comparableOffers.first;
 
     return Card(
       margin: const EdgeInsets.only(bottom: 14),
@@ -1371,7 +1440,20 @@ class _HouseholdPostCard extends StatelessWidget {
                     : 'Price offers (${post.offers.length})',
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
-              ...post.offers.map(
+              if (bestOffer != null &&
+                  bestOffer.estimatedTotalFor(post) != null)
+                Card(
+                  color: Theme.of(context).colorScheme.primaryContainer,
+                  child: ListTile(
+                    leading: const Icon(Icons.recommend_outlined),
+                    title: const Text('Best comparable offer'),
+                    subtitle: Text(
+                      '${bestOffer.collectorName}: ₱${fmtMoney(bestOffer.estimatedTotalFor(post)!)} estimated total. '
+                      'Based on the posted quantity and compatible unit.',
+                    ),
+                  ),
+                ),
+              ...comparableOffers.map(
                 (o) => Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Row(
@@ -1395,33 +1477,35 @@ class _HouseholdPostCard extends StatelessWidget {
                             ),
                             if (o.message.isNotEmpty)
                               Text(o.message, style: muted),
-                            OutlinedButton.icon(
-                              onPressed: () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => PostChatPage(
-                                    post: post,
-                                    recipientUsername: o.collectorUsername,
+                            if (post.status == PostStatus.accepted &&
+                                o.status == OfferStatus.accepted)
+                              OutlinedButton.icon(
+                                onPressed: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => PostChatPage(
+                                      post: post,
+                                      recipientUsername: o.collectorUsername,
+                                    ),
                                   ),
                                 ),
+                                icon: const Icon(Icons.chat_outlined, size: 16),
+                                label: const Text('Message'),
                               ),
-                              icon: const Icon(Icons.chat_outlined, size: 16),
-                              label: const Text('Message'),
-                            ),
                           ],
                         ),
                       ),
                       if (o.status == OfferStatus.pending) ...[
                         TextButton(
-                          onPressed: () =>
-                              () async =>
-                                  store.respondOffer(post, o, accept: false),
+                          onPressed: () async {
+                            await store.respondOffer(post, o, accept: false);
+                          },
                           child: const Text('Decline'),
                         ),
                         FilledButton(
-                          onPressed: () =>
-                              () async =>
-                                  store.respondOffer(post, o, accept: true),
+                          onPressed: () async {
+                            await store.respondOffer(post, o, accept: true);
+                          },
                           child: const Text('Accept'),
                         ),
                       ] else

@@ -81,11 +81,23 @@ service cloud.firestore {
       allow read: if isAdmin() ||
         (signedIn() &&
          (resource.data.fromUid == request.auth.uid ||
-          resource.data.toUid == request.auth.uid));
+          resource.data.toUid == request.auth.uid) &&
+         (exists(/databases/$(database)/documents/directConversations/$(conversationId))
+          ? request.auth.uid in get(/databases/$(database)/documents/directConversations/$(conversationId)).data.memberUids
+          : get(/databases/$(database)/documents/posts/$(conversationId)).data.status == 'accepted' &&
+            (get(/databases/$(database)/documents/posts/$(conversationId)).data.householdUid == request.auth.uid ||
+             get(/databases/$(database)/documents/posts/$(conversationId)).data.acceptedProviderUid == request.auth.uid)));
       allow create: if signedIn() &&
         request.resource.data.fromUid == request.auth.uid &&
-        request.resource.data.toUid is string;
-      allow update: if isAdmin();
+        request.resource.data.toUid is string &&
+        (exists(/databases/$(database)/documents/directConversations/$(conversationId))
+         ? request.auth.uid in get(/databases/$(database)/documents/directConversations/$(conversationId)).data.memberUids
+         : get(/databases/$(database)/documents/posts/$(conversationId)).data.status == 'accepted' &&
+           (get(/databases/$(database)/documents/posts/$(conversationId)).data.householdUid == request.auth.uid ||
+            get(/databases/$(database)/documents/posts/$(conversationId)).data.acceptedProviderUid == request.auth.uid));
+      allow update: if isAdmin() ||
+        (signedIn() && resource.data.toUid == request.auth.uid &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']));
       allow delete: if isAdmin();
     }
 
@@ -121,6 +133,13 @@ service cloud.firestore {
         (signedIn() && resource.data.reporterUid == request.auth.uid);
       allow update: if isAdmin();
       allow delete: if isAdmin();
+    }
+
+    match /activityLogs/{logId} {
+      allow read: if isAdmin();
+      allow create: if signedIn() &&
+        request.resource.data.actorUid == request.auth.uid;
+      allow update, delete: if false;
     }
 
     match /{document=**} {

@@ -29,6 +29,19 @@ extension PostStatusX on PostStatus {
 enum OfferStatus { pending, accepted, declined }
 
 const kOfferUnits = ['total', 'per kg', 'per piece'];
+const kMeasurementUnits = [
+  'kg',
+  'grams',
+  'tons',
+  'pieces',
+  'bottles',
+  'sacks',
+  'bags',
+  'boxes',
+  'liters',
+  'meters',
+  'bundles',
+];
 
 class PriceOffer {
   PriceOffer({
@@ -60,6 +73,12 @@ class PriceOffer {
   final DateTime sentAt;
 
   String get label => '₱${fmtMoney(amount)} $unit';
+
+  double? estimatedTotalFor(RecyclablePost post) {
+    if (unit == 'total') return amount;
+    if (unit == 'per ${post.unit}') return amount * post.quantity;
+    return null;
+  }
 }
 
 class RecyclablePost {
@@ -78,6 +97,7 @@ class RecyclablePost {
     this.scheduledAt,
     this.notes = '',
     this.photo,
+    this.photoUrl,
     this.priceRequested = false,
     this.highValue = false,
     this.anonymous = false,
@@ -101,6 +121,7 @@ class RecyclablePost {
   final DateTime? scheduledAt;
   final String notes;
   final Uint8List? photo;
+  final String? photoUrl;
   final bool priceRequested;
   final bool highValue;
   final bool anonymous;
@@ -191,6 +212,8 @@ class DirectMessage {
     required this.fromName,
     required this.toUsername,
     required this.text,
+    this.photoUrl,
+    this.read = false,
     DateTime? sentAt,
   }) : sentAt = sentAt ?? DateTime.now();
 
@@ -199,6 +222,8 @@ class DirectMessage {
   final String fromName;
   final String toUsername;
   final String text;
+  final String? photoUrl;
+  bool read;
   final DateTime sentAt;
 }
 
@@ -210,6 +235,8 @@ class PostMessage {
     required this.fromName,
     required this.toUsername,
     required this.text,
+    this.photoUrl,
+    this.read = false,
     DateTime? sentAt,
   }) : sentAt = sentAt ?? DateTime.now();
 
@@ -219,6 +246,8 @@ class PostMessage {
   final String fromName;
   final String toUsername;
   final String text;
+  final String? photoUrl;
+  bool read;
   final DateTime sentAt;
 }
 
