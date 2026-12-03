@@ -19,7 +19,9 @@ class AdminSettingsPage extends StatelessWidget {
         children: [
           Text(
             'These lists are saved in Firebase and shared across approved accounts.',
-            style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
           const SectionHeader('Material categories'),
           _EditableList(

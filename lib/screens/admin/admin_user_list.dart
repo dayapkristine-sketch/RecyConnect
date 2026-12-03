@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../widgets/refresh_widgets.dart';
+
 import '../../models/user_model.dart';
 import '../../providers/app_provider.dart';
 import 'admin_user_detail_page.dart';
@@ -52,10 +54,17 @@ class _AdminUserListState extends State<AdminUserList> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              widget.title,
-              style: Theme.of(context).textTheme.headlineSmall
-                  ?.copyWith(fontWeight: FontWeight.bold),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.title,
+                    style: Theme.of(context).textTheme.headlineSmall
+                        ?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                RefreshButton(color: Theme.of(context).colorScheme.primary),
+              ],
             ),
             Text(
               widget.pendingOnly

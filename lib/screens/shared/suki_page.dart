@@ -14,7 +14,7 @@ import 'direct_chat_page.dart';
 class SukiPage extends StatelessWidget {
   const SukiPage({super.key});
 
-  void _notify(BuildContext context, SukiContact c) {
+  Future<void> _notify(BuildContext context, SukiContact c) async {
     final user = context.read<AppProvider>().currentUser;
     if (user == null) return;
     final isProvider =
@@ -23,16 +23,30 @@ class SukiPage extends StatelessWidget {
         ? '${user.fullName} will be collecting recyclables in your area soon. '
               'Post yours on RecyConnect!'
         : '${user.fullName} has recyclables ready for pickup.';
-    final ok = context.read<PostStore>().notifySuki(c, msg);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          ok
-              ? 'Notification sent to ${c.name}.'
-              : '${c.name} has no linked RecyConnect account. Call or text them instead.',
+    if (c.linkedUsername == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${c.name} has no linked RecyConnect account. Call or text them instead.',
+          ),
         ),
-      ),
-    );
+      );
+      return;
+    }
+    try {
+      await context.read<PostStore>().notifySuki(c, msg);
+    } catch (error) {
+      debugPrint('Suki notification failed: $error');
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not notify this contact.')),
+      );
+      return;
+    }
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('Notification sent to ${c.name}.')));
   }
 
   void _openAdd(BuildContext context, String owner) {

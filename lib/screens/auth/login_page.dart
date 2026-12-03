@@ -5,6 +5,7 @@ import '../../models/user_model.dart';
 import '../../providers/app_provider.dart';
 import '../../providers/post_store.dart';
 import '../../services/firebase_service.dart';
+import '../../services/session_loader.dart';
 import '../../services/push_notification_service.dart';
 import '../../widgets/app_background.dart';
 import 'register_page.dart';
@@ -52,87 +53,70 @@ class _LoginPageState extends State<LoginPage> {
   Future<void> _login() async {
     if (!_formKey.currentState!.validate()) return;
     final app = context.read<AppProvider>();
-    final message = await app.loginWithFirebase(_username.text, _password.text);
-    if (!mounted) return;
-    if (app.emailVerificationRequired) {
-      setState(() => _showVerificationNotice = true);
-      return;
-    }
-    setState(() => _showVerificationNotice = false);
-    if (message != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
-      return;
-    }
-    final user = app.currentUser!;
-    await context.read<PostStore>().loadForCurrentUser();
-    final settingsError = await app.loadSystemSettings();
-    if (!mounted) return;
-    if (settingsError != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(settingsError)));
-    }
-    if (!mounted) return;
-    final biometricVerified = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => const BiometricVerificationPage()),
-    );
-    if (!mounted) return;
-    if (biometricVerified != true) {
-      await FirebaseService.signOut();
-      if (!mounted) return;
-      app.logout();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Identity verification was cancelled.')),
+    final store = context.read<PostStore>();
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    // Keeps this page open while sign-in finishes (see AppProvider).
+    app.setLoginInProgress(true);
+    try {
+      final message = await app.loginWithFirebase(
+        _username.text,
+        _password.text,
       );
-      return;
-    }
-    final pushUid = user.firebaseUid ?? FirebaseService.auth.currentUser?.uid;
-    if (pushUid != null) {
-      final pushError = await PushNotificationService.startForUser(pushUid);
       if (!mounted) return;
-      if (pushError != null) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(pushError)));
+      if (app.emailVerificationRequired) {
+        setState(() => _showVerificationNotice = true);
+        return;
       }
-    }
-    if (user.role == UserRole.admin) {
-      final loadError = await app.loadUsersFromFirebase();
-      if (!mounted) return;
-      if (loadError != null) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(loadError)));
+      setState(() => _showVerificationNotice = false);
+      if (message != null) {
+        messenger.showSnackBar(SnackBar(content: Text(message)));
+        return;
       }
-      await app.loadActivityLogs();
-      if (!mounted) return;
-      app.startAdminUserSync();
-    }
-    if (user.role == UserRole.household) {
-      final directoryError = await app.loadProviderDirectoryFromFirebase();
-      if (!mounted) return;
-      if (directoryError != null) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(directoryError)));
+      final user = app.currentUser!;
+      final biometricVerified = await navigator.push<bool>(
+        MaterialPageRoute(builder: (_) => const BiometricVerificationPage()),
+      );
+      if (biometricVerified != true) {
+        await FirebaseService.signOut();
+        app.logout();
+        store.clear();
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Identity verification was cancelled.')),
+        );
+        return;
       }
+
+      // Loads posts, notifications, users (admin), ratings and reports and
+      // starts the live listeners. Same loader as app start and refresh.
+      final errors = await SessionLoader.loadAll(app, store);
+      final pushUid = user.firebaseUid ?? FirebaseService.auth.currentUser?.uid;
+      if (pushUid != null) {
+        final pushError = await PushNotificationService.startForUser(pushUid);
+        if (pushError != null) errors.add(pushError);
+      }
+      if (errors.isNotEmpty) {
+        messenger.showSnackBar(SnackBar(content: Text(errors.join('\n'))));
+      }
+      navigator.pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) {
+            if (user.role == UserRole.admin) {
+              return const AdminDashboard();
+            } else if (user.role == UserRole.household) {
+              return const HouseholdDashboard();
+            } else {
+              return const RoleDashboard();
+            }
+          },
+        ),
+        (_) => false,
+      );
+    } finally {
+      // Cleared without a rebuild: on success the dashboard has already
+      // replaced this page; on failure there is no signed-in user anyway.
+      app.loginInProgress = false;
     }
-    final feedbackError = await app.loadFeedbackFromFirebase();
-    if (!mounted) return;
-    if (feedbackError != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(feedbackError)));
-    }
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
-        builder: (_) {
-          if (user.role == UserRole.admin) {
-            return const AdminDashboard();
-          } else if (user.role == UserRole.household) {
-            return const HouseholdDashboard();
-          } else {
-            return const RoleDashboard();
-          }
-        },
-      ),
-    );
   }
 
   Future<void> _resendVerification() async {

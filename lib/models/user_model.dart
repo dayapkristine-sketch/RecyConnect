@@ -117,8 +117,9 @@ class AppUser {
     this.firebaseUid,
     this.documentsSubmitted = false,
     DateTime? createdAt,
+    DateTime? lastActive,
   }) : createdAt = createdAt ?? DateTime.now(),
-       lastActive = DateTime.now();
+       lastActive = lastActive ?? DateTime.now();
 
   String fullName;
   final String username;

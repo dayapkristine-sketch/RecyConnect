@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'refresh_widgets.dart';
+
 /// Image background for the top (header) area of a dashboard.
 /// Wrap your header content with it:
 ///   HeaderBackground(child: SafeArea(...))
@@ -144,6 +146,8 @@ class ScreenHeader extends StatelessWidget {
                 ),
               ),
               ?trailing,
+              // Shown on laptop/PC widths only; phones use swipe-to-refresh.
+              const RefreshButton(),
             ],
           ),
         ),

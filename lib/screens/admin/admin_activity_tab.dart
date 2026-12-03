@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../widgets/refresh_widgets.dart';
+
 import '../../models/activity_log.dart';
 import '../../providers/app_provider.dart';
 import '../../services/biometric_service.dart';
@@ -66,10 +68,17 @@ class _AdminActivityTabState extends State<AdminActivityTab> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Activity log',
-              style: Theme.of(context).textTheme.headlineSmall
-                  ?.copyWith(fontWeight: FontWeight.bold),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Activity log',
+                    style: Theme.of(context).textTheme.headlineSmall
+                        ?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                RefreshButton(color: Theme.of(context).colorScheme.primary),
+              ],
             ),
             Text(
               'Registrations, logins, reports and admin actions.',

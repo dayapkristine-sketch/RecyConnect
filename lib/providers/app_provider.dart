@@ -26,6 +26,20 @@ class AppProvider extends ChangeNotifier {
   final List<UserReport> reports = [];
   StreamSubscription<List<AppUser>>? _adminUsersSubscription;
   StreamSubscription<Map<String, List<String>>?>? _systemSettingsSubscription;
+  StreamSubscription<List<Rating>>? _ratingsSubscription;
+  StreamSubscription<List<UserReport>>? _reportsSubscription;
+
+  /// True while the login page is still finishing sign-in (biometrics,
+  /// loading data). The session gate waits for this before swapping to the
+  /// dashboard, otherwise the login page is closed halfway and the admin
+  /// users, ratings and provider directory never load.
+  bool loginInProgress = false;
+
+  void setLoginInProgress(bool value) {
+    if (loginInProgress == value) return;
+    loginInProgress = value;
+    notifyListeners();
+  }
 
   // Configurable by the admin (WBS 1.9.8 / 1.9.9)
   final List<String> materialCategories = [
@@ -229,14 +243,15 @@ class AppProvider extends ChangeNotifier {
       final settings = await FirebaseService.loadSystemSettings();
       if (settings != null) _applySystemSettings(settings);
       await _systemSettingsSubscription?.cancel();
-      _systemSettingsSubscription = FirebaseService.watchSystemSettings().listen(
-        (settings) {
-          if (settings != null) _applySystemSettings(settings);
-        },
-        onError: (Object error) {
-          debugPrint('System settings sync failed: $error');
-        },
-      );
+      _systemSettingsSubscription = FirebaseService.watchSystemSettings()
+          .listen(
+            (settings) {
+              if (settings != null) _applySystemSettings(settings);
+            },
+            onError: (Object error) {
+              debugPrint('System settings sync failed: $error');
+            },
+          );
       return null;
     } catch (error) {
       return 'Could not load system settings from Firebase: $error';
@@ -279,25 +294,60 @@ class AppProvider extends ChangeNotifier {
     }
   }
 
+  /// Keeps ratings and reports live. Admins see every report; everyone else
+  /// sees only the reports they filed.
+  void startFeedbackSync() {
+    final user = currentUser;
+    final uid = user?.firebaseUid;
+    if (user == null || uid == null) return;
+    _ratingsSubscription?.cancel();
+    _ratingsSubscription = FirebaseService.watchRatings().listen((loaded) {
+      ratings
+        ..clear()
+        ..addAll(loaded);
+      notifyListeners();
+    }, onError: (Object error) => debugPrint('Ratings sync failed: $error'));
+    _reportsSubscription?.cancel();
+    _reportsSubscription =
+        FirebaseService.watchReports(
+          reporterUid: uid,
+          forAdmin: user.role == UserRole.admin,
+        ).listen(
+          (loaded) {
+            reports
+              ..clear()
+              ..addAll(loaded);
+            notifyListeners();
+          },
+          onError: (Object error) => debugPrint('Reports sync failed: $error'),
+        );
+  }
+
   void startAdminUserSync() {
     _adminUsersSubscription?.cancel();
-    _adminUsersSubscription = FirebaseService.watchUsersForAdmin().listen((
-      loaded,
-    ) {
-      final canonicalIds = loaded
-          .map((user) => user.firebaseUid ?? user.username)
-          .toSet();
-      final legacyUsers = users
-          .where(
-            (user) => !canonicalIds.contains(user.firebaseUid ?? user.username),
-          )
-          .toList();
-      users
-        ..clear()
-        ..addAll(loaded)
-        ..addAll(legacyUsers);
-      notifyListeners();
-    });
+    _adminUsersSubscription = FirebaseService.watchUsersForAdmin().listen(
+      (loaded) {
+        // Firestore is the source of truth: an account deleted on another
+        // device disappears here too. Only local-only demo users (no Firebase
+        // uid) are kept.
+        final loadedNames = loaded.map((user) => user.username).toSet();
+        final localOnly = users
+            .where(
+              (user) =>
+                  user.firebaseUid == null &&
+                  !loadedNames.contains(user.username),
+            )
+            .toList();
+        users
+          ..clear()
+          ..addAll(loaded)
+          ..addAll(localOnly);
+        notifyListeners();
+      },
+      onError: (Object error) {
+        debugPrint('Admin user sync failed: $error');
+      },
+    );
   }
 
   Future<String?> loginWithFirebase(String identity, String password) async {
@@ -348,7 +398,7 @@ class AppProvider extends ChangeNotifier {
   /// browser refresh or an app restart.
   Future<String?> restoreFirebaseSession() async {
     try {
-      final firebaseUser = FirebaseService.auth.currentUser;
+      final firebaseUser = await FirebaseService.auth.authStateChanges().first;
       if (firebaseUser == null) return null;
       await firebaseUser.reload();
       final refreshed = FirebaseService.auth.currentUser;
@@ -463,8 +513,14 @@ class AppProvider extends ChangeNotifier {
       await FirebaseService.deleteUserProfile(user.firebaseUid!);
     }
     users.remove(user);
-    ratings.removeWhere((r) => r.from == user || r.to == user);
-    reports.removeWhere((r) => r.reporter == user || r.reported == user);
+    // FIX: compare by Firebase uid. `==` compared object identity, so
+    // reports loaded from Firestore were never matched and stayed visible.
+    ratings.removeWhere(
+      (r) => _sameUser(r.from, user) || _sameUser(r.to, user),
+    );
+    reports.removeWhere(
+      (r) => _sameUser(r.reporter, user) || _sameUser(r.reported, user),
+    );
     _log(LogType.deletion, 'Deleted account of ${user.fullName}');
     notifyListeners();
   }
@@ -860,6 +916,11 @@ class AppProvider extends ChangeNotifier {
   void logout() {
     _adminUsersSubscription?.cancel();
     _adminUsersSubscription = null;
+    _ratingsSubscription?.cancel();
+    _ratingsSubscription = null;
+    _reportsSubscription?.cancel();
+    _reportsSubscription = null;
+    loginInProgress = false;
     _systemSettingsSubscription?.cancel();
     _systemSettingsSubscription = null;
     final u = currentUser;
@@ -875,6 +936,8 @@ class AppProvider extends ChangeNotifier {
   @override
   void dispose() {
     _adminUsersSubscription?.cancel();
+    _ratingsSubscription?.cancel();
+    _reportsSubscription?.cancel();
     _systemSettingsSubscription?.cancel();
     super.dispose();
   }

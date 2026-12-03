@@ -22,6 +22,7 @@ class DirectChatPage extends StatefulWidget {
 
 class _DirectChatPageState extends State<DirectChatPage> {
   final _controller = TextEditingController();
+  bool _sending = false;
 
   @override
   void dispose() {
@@ -29,36 +30,51 @@ class _DirectChatPageState extends State<DirectChatPage> {
     super.dispose();
   }
 
-  void _send() {
+  Future<void> _send() async {
+    if (_sending) return;
     final user = context.read<AppProvider>().currentUser;
     if (user == null) return;
-    final error = context.read<PostStore>().sendDirectMessage(
-      fromUsername: user.username,
-      fromName: user.fullName,
-      toUsername: widget.otherUsername,
-      text: _controller.text,
-    );
-    if (error != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error)));
-      return;
+    setState(() => _sending = true);
+    try {
+      final error = await context.read<PostStore>().sendDirectMessage(
+        fromUsername: user.username,
+        fromName: user.fullName,
+        toUsername: widget.otherUsername,
+        text: _controller.text,
+      );
+      if (!mounted) return;
+      if (error != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error)));
+      }
+      if (error == null || error.startsWith('Your message was sent')) {
+        _controller.clear();
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
     }
-    _controller.clear();
   }
 
   Future<void> _sendPhoto() async {
+    if (_sending) return;
     final user = context.read<AppProvider>().currentUser;
     if (user == null) return;
     final file = await ImagePicker().pickImage(source: ImageSource.gallery);
     if (file == null || !mounted) return;
-    final error = await context.read<PostStore>().sendDirectPhotoMessage(
-      fromUsername: user.username,
-      fromName: user.fullName,
-      toUsername: widget.otherUsername,
-      bytes: await file.readAsBytes(),
-    );
-    if (!mounted || error == null) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+    setState(() => _sending = true);
+    try {
+      final error = await context.read<PostStore>().sendDirectPhotoMessage(
+        fromUsername: user.username,
+        fromName: user.fullName,
+        toUsername: widget.otherUsername,
+        bytes: await file.readAsBytes(),
+      );
+      if (!mounted || error == null) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error)));
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
   @override
@@ -104,9 +120,8 @@ class _DirectChatPageState extends State<DirectChatPage> {
                                     width: 220,
                                     height: 160,
                                     fit: BoxFit.cover,
-                                    errorBuilder: (_, _, _) => const Text(
-                                      'Photo unavailable',
-                                    ),
+                                    errorBuilder: (_, _, _) =>
+                                        const Text('Photo unavailable'),
                                   ),
                                 ],
                               ],
@@ -123,7 +138,7 @@ class _DirectChatPageState extends State<DirectChatPage> {
               child: Row(
                 children: [
                   IconButton(
-                    onPressed: _sendPhoto,
+                    onPressed: _sending ? null : _sendPhoto,
                     tooltip: 'Send photo',
                     icon: const Icon(Icons.photo_library_outlined),
                   ),
@@ -132,12 +147,22 @@ class _DirectChatPageState extends State<DirectChatPage> {
                       controller: _controller,
                       textInputAction: TextInputAction.send,
                       onSubmitted: (_) => _send(),
+                      enabled: !_sending,
                       decoration: const InputDecoration(
                         hintText: 'Write a message...',
                       ),
                     ),
                   ),
-                  IconButton(onPressed: _send, icon: const Icon(Icons.send)),
+                  IconButton(
+                    onPressed: _sending ? null : _send,
+                    icon: _sending
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.send),
+                  ),
                 ],
               ),
             ),

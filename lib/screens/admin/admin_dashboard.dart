@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../widgets/refresh_widgets.dart';
+
 import '../../providers/app_provider.dart';
 import 'admin_activity_tab.dart';
 import 'admin_home_tab.dart';
@@ -25,15 +27,17 @@ class _AdminDashboardState extends State<AdminDashboard> {
     final pending = context.watch<AppProvider>().pendingCount;
 
     return Scaffold(
-      body: IndexedStack(
-        index: _index,
-        children: [
-          AdminHomeTab(onNavigate: _go),
-          const AdminUserList(title: 'Users'),
-          const AdminUserList(title: 'Approvals', pendingOnly: true),
-          const AdminActivityTab(),
-          const AdminProfileTab(),
-        ],
+      body: AppRefresh(
+        child: IndexedStack(
+          index: _index,
+          children: [
+            AdminHomeTab(onNavigate: _go),
+            const AdminUserList(title: 'Users'),
+            const AdminUserList(title: 'Approvals', pendingOnly: true),
+            const AdminActivityTab(),
+            const AdminProfileTab(),
+          ],
+        ),
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
       floatingActionButton: Badge(

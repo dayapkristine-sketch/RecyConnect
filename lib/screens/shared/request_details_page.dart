@@ -31,6 +31,7 @@ class _RequestDetailsPageState extends State<RequestDetailsPage> {
   final _amount = TextEditingController();
   final _message = TextEditingController();
   String _unit = kOfferUnits.first;
+  bool _sendingOffer = false;
 
   @override
   void dispose() {
@@ -40,26 +41,32 @@ class _RequestDetailsPageState extends State<RequestDetailsPage> {
   }
 
   Future<void> _sendOffer() async {
+    if (_sendingOffer) return;
     if (!_formKey.currentState!.validate()) return;
     final me = context.read<AppProvider>().currentUser;
     if (me == null) return;
-    final err = await context.read<PostStore>().sendOffer(
-      widget.post,
-      collectorUsername: me.username,
-      collectorName: me.fullName,
-      collectorPhone: me.phone,
-      isJunkShop: me.role == UserRole.junkShop,
-      amount: double.parse(_amount.text.trim()),
-      unit: _unit,
-      message: _message.text.trim(),
-    );
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(err ?? 'Offer sent to the household.')),
-    );
-    if (err == null) {
-      _amount.clear();
-      _message.clear();
+    setState(() => _sendingOffer = true);
+    try {
+      final err = await context.read<PostStore>().sendOffer(
+        widget.post,
+        collectorUsername: me.username,
+        collectorName: me.fullName,
+        collectorPhone: me.phone,
+        isJunkShop: me.role == UserRole.junkShop,
+        amount: double.parse(_amount.text.trim()),
+        unit: _unit,
+        message: _message.text.trim(),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(err ?? 'Offer sent to the household.')),
+      );
+      if (err == null || err.startsWith('Your offer was saved')) {
+        _amount.clear();
+        _message.clear();
+      }
+    } finally {
+      if (mounted) setState(() => _sendingOffer = false);
     }
   }
 
@@ -324,8 +331,14 @@ class _RequestDetailsPageState extends State<RequestDetailsPage> {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
-                      onPressed: _sendOffer,
-                      icon: const Icon(Icons.send),
+                      onPressed: _sendingOffer ? null : _sendOffer,
+                      icon: _sendingOffer
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.send),
                       label: const Text('Send Offer'),
                       style: FilledButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 14),
@@ -394,34 +407,63 @@ class _RequestDetailsPageState extends State<RequestDetailsPage> {
 }
 
 /// Navigate / Call / Collected / Sold / Cancel buttons for an accepted job.
-class JobActions extends StatelessWidget {
+class JobActions extends StatefulWidget {
   const JobActions({super.key, required this.post, required this.loc});
 
   final RecyclablePost post;
   final LocationResult loc;
 
+  @override
+  State<JobActions> createState() => _JobActionsState();
+}
+
+class _JobActionsState extends State<JobActions> {
+  bool _updating = false;
+
   Future<void> _cancel(BuildContext context) async {
+    if (_updating) return;
     final reason = await askCancelReason(context);
     if (reason == null || !context.mounted) return;
     final me = context.read<AppProvider>().currentUser;
-    final err = context.read<PostStore>().cancelPost(
-      post,
-      reason: reason,
-      by: me?.username ?? '',
-    );
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(err ?? 'Collection cancelled.')));
+    setState(() => _updating = true);
+    try {
+      final err = await context.read<PostStore>().cancelPost(
+        widget.post,
+        reason: reason,
+        by: me?.username ?? '',
+      );
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(err ?? 'Collection cancelled.')));
+    } finally {
+      if (mounted) setState(() => _updating = false);
+    }
   }
 
-  void _complete(BuildContext context, {required bool sold}) {
-    context.read<PostStore>().completeCollection(post, sold: sold);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Marked as ${sold ? 'Sold' : 'Collected'}.')),
-    );
+  Future<void> _complete(BuildContext context, {required bool sold}) async {
+    if (_updating) return;
+    setState(() => _updating = true);
+    try {
+      final err = await context.read<PostStore>().completeCollection(
+        widget.post,
+        sold: sold,
+      );
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(err ?? 'Marked as ${sold ? 'Sold' : 'Collected'}.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _updating = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final post = widget.post;
+    final loc = widget.loc;
     return Wrap(
       spacing: 8,
       runSpacing: 8,
@@ -442,23 +484,36 @@ class JobActions extends StatelessWidget {
           icon: const Icon(Icons.navigation_outlined),
           label: const Text('Navigate'),
         ),
+        FilledButton.icon(
+          onPressed: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => PostChatPage(
+                post: post,
+                recipientUsername: post.householdUsername,
+              ),
+            ),
+          ),
+          icon: const Icon(Icons.chat_outlined),
+          label: const Text('Message household'),
+        ),
         OutlinedButton.icon(
           onPressed: () => callPhone(context, post.householdPhone),
           icon: const Icon(Icons.call_outlined),
           label: const Text('Call'),
         ),
         FilledButton.icon(
-          onPressed: () => _complete(context, sold: false),
+          onPressed: _updating ? null : () => _complete(context, sold: false),
           icon: const Icon(Icons.check_circle_outline),
           label: const Text('Collected'),
         ),
         FilledButton.tonalIcon(
-          onPressed: () => _complete(context, sold: true),
+          onPressed: _updating ? null : () => _complete(context, sold: true),
           icon: const Icon(Icons.sell_outlined),
           label: const Text('Sold'),
         ),
         TextButton.icon(
-          onPressed: () => _cancel(context),
+          onPressed: _updating ? null : () => _cancel(context),
           icon: const Icon(Icons.cancel_outlined, color: Colors.red),
           label: const Text('Cancel', style: TextStyle(color: Colors.red)),
         ),

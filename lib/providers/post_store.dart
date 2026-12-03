@@ -44,6 +44,30 @@ class PostStore extends ChangeNotifier {
   final Map<String, Set<String>> _postSourceIds = {};
   final Set<String> _privateDetailLoads = {};
   int _nextId = 0;
+  String? _syncError;
+
+  /// Last live-listener failure (e.g. permission-denied). Shown in a banner
+  /// so a blocked query does not silently look like "no data".
+  String? get syncError => _syncError;
+
+  void _reportSyncError(String where, Object error) {
+    debugPrint('$where failed: $error');
+    _syncError = '$where: $error';
+    notifyListeners();
+  }
+
+  /// Stops all listeners and forgets the previous account's data (logout).
+  void clear() {
+    _stopRealtimeListeners();
+    _posts.clear();
+    _messages.clear();
+    _directMessages.clear();
+    _notifications.clear();
+    _suki.clear();
+    _username = '';
+    _syncError = null;
+    notifyListeners();
+  }
 
   FirebaseFirestore get _db => FirebaseService.db;
   String? get _uid => FirebaseAuth.instance.currentUser?.uid;
@@ -52,25 +76,35 @@ class PostStore extends ChangeNotifier {
       '$prefix-${DateTime.now().microsecondsSinceEpoch}-${_nextId++}';
 
   List<RecyclablePost> forHousehold(String username) =>
-      _posts.where((p) => p.householdUsername == username).toList();
+      _newestFirst(_posts.where((p) => p.householdUsername == username));
 
   List<RecyclablePost> openPosts() =>
-      _posts.where((p) => p.status == PostStatus.posted).toList();
+      _newestFirst(_posts.where((p) => p.status == PostStatus.posted));
 
-  List<RecyclablePost> acceptedFor(String username) => _posts
-      .where(
-        (p) =>
-            p.collectorUsername == username && p.status == PostStatus.accepted,
-      )
-      .toList();
+  List<RecyclablePost> acceptedFor(String username) =>
+      _posts
+          .where(
+            (p) =>
+                p.collectorUsername == username &&
+                p.status == PostStatus.accepted,
+          )
+          .toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
-  List<RecyclablePost> offeredBy(String username) => _posts
-      .where((p) => p.offers.any((o) => o.collectorUsername == username))
-      .toList();
+  List<RecyclablePost> offeredBy(String username) =>
+      _posts
+          .where((p) => p.offers.any((o) => o.collectorUsername == username))
+          .toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
-  List<RecyclablePost> historyFor(String username) => _posts
-      .where((p) => p.collectorUsername == username && p.status.isClosed)
-      .toList();
+  List<RecyclablePost> historyFor(String username) =>
+      _posts
+          .where((p) => p.collectorUsername == username && p.status.isClosed)
+          .toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+  List<RecyclablePost> _newestFirst(Iterable<RecyclablePost> posts) =>
+      posts.toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
   List<RecyclablePost> postsForUser(String username) => _posts
       .where(
@@ -81,6 +115,41 @@ class PostStore extends ChangeNotifier {
       )
       .toList();
 
+  /// Household posts that are still open and have offers waiting.
+  List<RecyclablePost> postsWithOffers(String householdUsername) =>
+      forHousehold(householdUsername)
+          .where((p) => p.status == PostStatus.posted && p.offers.isNotEmpty)
+          .toList();
+
+  /// Number of offers a household has not answered yet.
+  int pendingOfferCount(String householdUsername) =>
+      forHousehold(householdUsername)
+          .where((p) => p.status == PostStatus.posted)
+          .fold(
+            0,
+            (total, p) =>
+                total +
+                p.offers.where((o) => o.status == OfferStatus.pending).length,
+          );
+
+  /// Every active (accepted) collection the user takes part in. These always
+  /// have a chat, even before the first message is sent. The rules only allow
+  /// chat while the collection is active.
+  List<RecyclablePost> conversationPosts(String username) {
+    final uid = _uid;
+    return _posts
+        .where(
+          (p) =>
+              p.status == PostStatus.accepted &&
+              (p.householdUid == uid ||
+                  p.acceptedProviderUid == uid ||
+                  p.householdUsername == username ||
+                  p.collectorUsername == username),
+        )
+        .toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  }
+
   RecyclablePost? postById(String id) {
     for (final post in _posts) {
       if (post.id == id) return post;
@@ -88,12 +157,13 @@ class PostStore extends ChangeNotifier {
     return null;
   }
 
+  // FIX: the Firestore listener already returns only the signed-in user's
+  // notifications (where toUid == uid), so don't filter again by username.
+  // A username mismatch used to hide every notification.
   List<AppNotification> notificationsFor(String username) =>
-      _notifications.where((n) => n.toUsername == username).toList()
-        ..sort((a, b) => b.sentAt.compareTo(a.sentAt));
+      _notifications.toList()..sort((a, b) => b.sentAt.compareTo(a.sentAt));
 
-  int unreadFor(String username) =>
-      _notifications.where((n) => n.toUsername == username && !n.read).length;
+  int unreadFor(String username) => _notifications.where((n) => !n.read).length;
 
   Future<String?> addPost(RecyclablePost post) async {
     final uid = _uid;
@@ -102,17 +172,20 @@ class PostStore extends ChangeNotifier {
     post.privateDetailsLoaded = true;
     _posts.add(post);
     try {
-      await _savePost(post);
+      await _savePost(post, isNew: true);
     } catch (error) {
       _posts.remove(post);
       notifyListeners();
       return 'Could not save your post. Please try again. $error';
     }
 
-    // Every approved collector and junk shop is notified for every post.
-    // The old implementation only notified the in-memory providers and only
-    // when highValue was true, which made notifications incomplete and late.
-    unawaited(_notifyAllProviders(post));
+    try {
+      await _notifyAllProviders(post);
+    } catch (error) {
+      debugPrint('Provider notification fan-out failed: $error');
+      notifyListeners();
+      return 'Your post was saved, but some collectors may not have been notified yet.';
+    }
     notifyListeners();
     return null;
   }
@@ -178,28 +251,23 @@ class PostStore extends ChangeNotifier {
   Future<void> _notifyAllProviders(RecyclablePost post) async {
     final senderUid = _uid;
     if (senderUid == null) return;
-    try {
-      final providers = await _db
-          .collection('users')
-          .where('role', whereIn: ['collector', 'junkShop'])
-          .where('status', isEqualTo: 'approved')
-          .get();
-      for (final provider in providers.docs) {
-        if (provider.id == senderUid) continue;
-        final data = provider.data();
-        final username = data['username'] as String?;
-        if (username == null || username.isEmpty) continue;
-        await _saveNotificationForUid(
-          provider.id,
-          username,
-          'New ${post.material} post is available. You may send an offer.',
-          postId: post.id,
-          fromUid: senderUid,
-        );
-      }
-    } catch (_) {
-      // The post is already durable. The retry on the next authenticated
-      // session will complete provider notification fan-out if needed.
+    final providers = await _db
+        .collection('users')
+        .where('role', whereIn: ['collector', 'junkShop'])
+        .where('status', isEqualTo: 'approved')
+        .get();
+    for (final provider in providers.docs) {
+      if (provider.id == senderUid) continue;
+      final data = provider.data();
+      final username = data['username'] as String?;
+      if (username == null || username.isEmpty) continue;
+      await _saveNotificationForUid(
+        provider.id,
+        username,
+        'New ${post.material} post is available. You may send an offer.',
+        postId: post.id,
+        fromUid: senderUid,
+      );
     }
   }
 
@@ -217,19 +285,30 @@ class PostStore extends ChangeNotifier {
           .toList()
         ..sort((a, b) => a.sentAt.compareTo(b.sentAt));
 
-  String? sendMessage({
+  /// FIX: the other party's uid comes straight from the post instead of a
+  /// username query (which the security rules always rejected).
+  String? _otherPartyUid(RecyclablePost post) {
+    final myUid = _uid;
+    if (myUid == null) return null;
+    return myUid == post.householdUid
+        ? post.acceptedProviderUid
+        : post.householdUid;
+  }
+
+  Future<String?> sendMessage({
     required RecyclablePost post,
     required String fromUsername,
     required String fromName,
     required String text,
     String? recipientUsername,
-  }) {
+  }) async {
     if (post.status != PostStatus.accepted) {
       return 'Messaging becomes available after an offer is accepted.';
     }
     final acceptedUsername = post.acceptedOffer?.collectorUsername;
     if (fromUsername != post.householdUsername &&
-        fromUsername != acceptedUsername) {
+        fromUsername != acceptedUsername &&
+        fromUsername != post.collectorUsername) {
       return 'Only the household and accepted provider can use this conversation.';
     }
     final clean = text.trim();
@@ -242,22 +321,37 @@ class PostStore extends ChangeNotifier {
     if (toUsername == null || toUsername.isEmpty) {
       return 'Send an offer first so the household can identify the provider.';
     }
-    _messages.add(
-      PostMessage(
-        id: newId('message'),
-        postId: post.id,
-        fromUsername: fromUsername,
-        fromName: fromName,
-        toUsername: toUsername,
-        text: clean,
-      ),
-    );
-    unawaited(_savePostMessage(_messages.last));
-    _notify(
-      toUsername,
-      'New message from $fromName about ${post.material}.',
+    final toUid = _otherPartyUid(post);
+    if (toUid == null) {
+      return 'The other account could not be verified.';
+    }
+    final message = PostMessage(
+      id: newId('message'),
       postId: post.id,
+      fromUsername: fromUsername,
+      fromName: fromName,
+      toUsername: toUsername,
+      text: clean,
     );
+    try {
+      await _savePostMessage(message, toUid: toUid);
+      _messages.add(message);
+    } catch (error) {
+      debugPrint('Post message write failed: $error');
+      return 'Could not send the message. Please try again.';
+    }
+    try {
+      await _sendNotification(
+        toUid: toUid,
+        toUsername: toUsername,
+        message: 'New message from $fromName about ${post.material}.',
+        postId: post.id,
+      );
+    } catch (error) {
+      debugPrint('Post message notification failed: $error');
+      notifyListeners();
+      return 'Your message was sent, but the recipient may not be notified yet.';
+    }
     notifyListeners();
     return null;
   }
@@ -272,7 +366,8 @@ class PostStore extends ChangeNotifier {
     if (post.status != PostStatus.accepted) {
       return 'Messaging becomes available after an offer is accepted.';
     }
-    final acceptedUsername = post.acceptedOffer?.collectorUsername;
+    final acceptedUsername =
+        post.acceptedOffer?.collectorUsername ?? post.collectorUsername;
     if (fromUsername != post.householdUsername &&
         fromUsername != acceptedUsername) {
       return 'Only the household and accepted provider can use this conversation.';
@@ -285,6 +380,10 @@ class PostStore extends ChangeNotifier {
     if (toUsername == null || toUsername.isEmpty) {
       return 'The accepted provider could not be identified.';
     }
+    final toUid = _otherPartyUid(post);
+    if (toUid == null) {
+      return 'The other account could not be verified.';
+    }
     final message = PostMessage(
       id: newId('message'),
       postId: post.id,
@@ -294,18 +393,26 @@ class PostStore extends ChangeNotifier {
       text: '',
     );
     try {
-      await _savePostMessage(message, photoBytes: bytes);
-      _messages.add(message);
-      _notify(
-        toUsername,
-        'New photo from $fromName about ${post.material}.',
+      await _savePostMessage(message, toUid: toUid, photoBytes: bytes);
+    } catch (error) {
+      debugPrint('Post photo message write failed: $error');
+      return 'Could not send the photo. Please try again.';
+    }
+    _messages.add(message);
+    try {
+      await _sendNotification(
+        toUid: toUid,
+        toUsername: toUsername,
+        message: 'New photo from $fromName about ${post.material}.',
         postId: post.id,
       );
-      notifyListeners();
-      return null;
     } catch (error) {
-      return 'Could not upload the photo. Please try again. $error';
+      debugPrint('Post photo notification failed: $error');
+      notifyListeners();
+      return 'Your photo was sent, but the recipient may not be notified yet.';
     }
+    notifyListeners();
+    return null;
   }
 
   List<DirectMessage> directMessagesFor(
@@ -326,26 +433,36 @@ class PostStore extends ChangeNotifier {
       .map((m) => m.fromUsername == username ? m.toUsername : m.fromUsername)
       .toSet();
 
-  String? sendDirectMessage({
+  Future<String?> sendDirectMessage({
     required String fromUsername,
     required String fromName,
     required String toUsername,
     required String text,
-  }) {
+  }) async {
     final clean = text.trim();
     if (clean.isEmpty) return 'Message cannot be empty.';
     if (fromUsername == toUsername) return 'You cannot message yourself.';
-    _directMessages.add(
-      DirectMessage(
-        id: newId('direct-message'),
-        fromUsername: fromUsername,
-        fromName: fromName,
-        toUsername: toUsername,
-        text: clean,
-      ),
+    final message = DirectMessage(
+      id: newId('direct-message'),
+      fromUsername: fromUsername,
+      fromName: fromName,
+      toUsername: toUsername,
+      text: clean,
     );
-    unawaited(_saveDirectMessage(_directMessages.last));
-    _notify(toUsername, 'New message from $fromName.');
+    try {
+      await _saveDirectMessage(message);
+      _directMessages.add(message);
+    } catch (error) {
+      debugPrint('Direct message write failed: $error');
+      return 'Could not send the message. Please try again.';
+    }
+    try {
+      await _notify(toUsername, 'New message from $fromName.');
+    } catch (error) {
+      debugPrint('Direct message notification failed: $error');
+      notifyListeners();
+      return 'Your message was sent, but the recipient may not be notified yet.';
+    }
     notifyListeners();
     return null;
   }
@@ -366,13 +483,20 @@ class PostStore extends ChangeNotifier {
     );
     try {
       await _saveDirectMessage(message, photoBytes: bytes);
-      _directMessages.add(message);
-      _notify(toUsername, 'New photo from $fromName.');
-      notifyListeners();
-      return null;
     } catch (error) {
-      return 'Could not upload the photo. Please try again. $error';
+      debugPrint('Direct photo message write failed: $error');
+      return 'Could not send the photo. Please try again.';
     }
+    _directMessages.add(message);
+    try {
+      await _notify(toUsername, 'New photo from $fromName.');
+    } catch (error) {
+      debugPrint('Direct photo notification failed: $error');
+      notifyListeners();
+      return 'Your photo was sent, but the recipient may not be notified yet.';
+    }
+    notifyListeners();
+    return null;
   }
 
   Future<void> markPostMessagesRead(String postId) async {
@@ -409,12 +533,18 @@ class PostStore extends ChangeNotifier {
     String message = '',
   }) async {
     if (post.status != PostStatus.posted) return 'This post is no longer open.';
+    if (!amount.isFinite || amount <= 0) return 'Enter a valid offer price.';
+    if (!kOfferUnits.contains(unit)) return 'Choose a valid price unit.';
+    if (message.trim().length > 500) return 'Offer notes are too long.';
+    if (_uid == null || post.householdUid == null) {
+      return 'Your session or the household account could not be verified.';
+    }
     if (post.offerBy(collectorUsername) != null) {
       return 'You already sent an offer.';
     }
     post.offers.add(
       PriceOffer(
-        id: newId('offer'),
+        id: 'offer-${_uid!}',
         postId: post.id,
         collectorUsername: collectorUsername,
         collectorName: collectorName,
@@ -428,83 +558,312 @@ class PostStore extends ChangeNotifier {
     );
     final offer = post.offers.last;
     try {
-      await _saveOffer(post, offer);
+      await _saveOffer(post, offer, isNew: true);
     } catch (error) {
       post.offers.remove(offer);
       notifyListeners();
       return 'Could not save your offer. Please try again. $error';
     }
-    _notify(
-      post.householdUsername,
-      '$collectorName sent an offer for your ${post.material} post.',
-      postId: post.id,
-    );
+    // FIX: every offer gets its own notification document. The old fixed id
+    // made a second collector's offer overwrite the first one's notification,
+    // which the rules rejected.
+    try {
+      await _sendNotification(
+        toUid: post.householdUid!,
+        toUsername: post.householdUsername,
+        message: '$collectorName sent an offer for your ${post.material} post.',
+        postId: post.id,
+      );
+    } catch (error) {
+      debugPrint('Offer notification failed: $error');
+      notifyListeners();
+      return 'Your offer was saved, but the household may not be notified yet.';
+    }
     notifyListeners();
     return null;
   }
 
-  Future<void> respondOffer(
+  Future<String?> respondOffer(
     RecyclablePost post,
     PriceOffer offer, {
     required bool accept,
   }) async {
-    if (offer.status != OfferStatus.pending) return;
+    if (offer.status != OfferStatus.pending) {
+      return 'This offer is no longer pending.';
+    }
+    final uid = _uid;
+    if (uid == null || uid != post.householdUid) {
+      return 'Only the household owner can respond to this offer.';
+    }
+    final providerUid =
+        offer.providerUid ?? await _uidForUsername(offer.collectorUsername);
+    if (providerUid == null) {
+      return 'The offerer account could not be verified.';
+    }
+
+    final batch = _db.batch();
+    final offerRef = _db
+        .collection('posts')
+        .doc(post.id)
+        .collection('offers')
+        .doc(offer.id);
+    final collectionRef = _db.collection('collections').doc(post.id);
+    try {
+      if (accept) {
+        batch.update(offerRef, {
+          'status': OfferStatus.accepted.name,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        // Only one offer can win: every other pending offer is declined in
+        // the same batch, and those providers are told right away.
+        for (final other in post.offers) {
+          if (other.id != offer.id && other.status == OfferStatus.pending) {
+            batch.update(
+              _db
+                  .collection('posts')
+                  .doc(post.id)
+                  .collection('offers')
+                  .doc(other.id),
+              {
+                'status': OfferStatus.declined.name,
+                'updatedAt': FieldValue.serverTimestamp(),
+              },
+            );
+            final otherUid = other.providerUid;
+            if (otherUid != null && otherUid != providerUid) {
+              _batchNotification(
+                batch,
+                id: 'offer-${post.id}-${other.id}-closed',
+                fromUid: uid,
+                toUid: otherUid,
+                toUsername: other.collectorUsername,
+                message:
+                    'The household chose another offer for the ${post.material} post.',
+                postId: post.id,
+              );
+            }
+          }
+        }
+        batch.update(_db.collection('posts').doc(post.id), {
+          'status': PostStatus.accepted.name,
+          'acceptedOfferId': offer.id,
+          'acceptedProviderUid': providerUid,
+          'collectorUsername': offer.collectorUsername,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        batch.set(collectionRef, {
+          'postId': post.id,
+          'offerId': offer.id,
+          'householdId': uid,
+          'providerId': providerUid,
+          'status': 'scheduled',
+          'cancelReason': null,
+          'createdAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+        _batchNotification(
+          batch,
+          id: 'offer-${post.id}-${offer.id}-household',
+          fromUid: uid,
+          toUid: uid,
+          toUsername: post.householdUsername,
+          message:
+              'You already accepted ${offer.collectorName}\'s offer for your '
+              '${post.material} post. The post is now hidden from other '
+              'collectors and junk shops. Open the chat to arrange the pickup.',
+          postId: post.id,
+        );
+        _batchNotification(
+          batch,
+          id: 'offer-${post.id}-${offer.id}-provider',
+          fromUid: uid,
+          toUid: providerUid,
+          toUsername: offer.collectorUsername,
+          message:
+              'Your offer for ${post.material} was accepted. Open the chat to '
+              'arrange the pickup.',
+          postId: post.id,
+        );
+      } else {
+        batch.update(offerRef, {
+          'status': OfferStatus.declined.name,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        _batchNotification(
+          batch,
+          id: 'offer-${post.id}-${offer.id}-declined',
+          fromUid: uid,
+          toUid: providerUid,
+          toUsername: offer.collectorUsername,
+          message: 'Your offer for ${post.material} was declined.',
+          postId: post.id,
+        );
+      }
+      await batch.commit();
+    } catch (error) {
+      debugPrint('Offer response write failed: $error');
+      return 'Could not update the offer. Please try again.';
+    }
+
     offer.status = accept ? OfferStatus.accepted : OfferStatus.declined;
-    await _saveOffer(post, offer);
     if (accept) {
-      post.status = PostStatus.accepted;
-      post.acceptedOfferId = offer.id;
-      post.acceptedProviderUid = offer.providerUid;
-      post.collectorUsername = offer.collectorUsername;
-      _notify(
-        offer.collectorUsername,
-        'Your offer for ${post.material} was accepted.',
-        postId: post.id,
-      );
+      post
+        ..status = PostStatus.accepted
+        ..acceptedOfferId = offer.id
+        ..acceptedProviderUid = providerUid
+        ..collectorUsername = offer.collectorUsername;
       for (final other in post.offers) {
         if (other.id != offer.id && other.status == OfferStatus.pending) {
           other.status = OfferStatus.declined;
-          await _saveOffer(post, other);
         }
       }
-    } else {
-      _notify(
-        offer.collectorUsername,
-        'Your offer for ${post.material} was declined.',
-        postId: post.id,
-      );
     }
-    await _savePost(post);
-    notifyListeners();
-  }
-
-  String? cancelPost(
-    RecyclablePost post, {
-    required String reason,
-    String? by,
-  }) {
-    if (post.status.isClosed) return 'This post is already closed.';
-    post.status = PostStatus.cancelled;
-    post.cancelReason = reason;
-    post.cancelledBy = by;
-    unawaited(_savePost(post));
     notifyListeners();
     return null;
   }
 
-  void completeCollection(RecyclablePost post, {required bool sold}) {
-    if (post.status != PostStatus.accepted) return;
-    post.status = sold ? PostStatus.sold : PostStatus.collected;
-    post.completedAt = DateTime.now();
-    unawaited(_savePost(post));
+  void _batchNotification(
+    WriteBatch batch, {
+    required String id,
+    required String fromUid,
+    required String toUid,
+    required String toUsername,
+    required String message,
+    required String postId,
+  }) {
+    batch.set(_db.collection('notifications').doc(id), {
+      'fromUid': fromUid,
+      'toUid': toUid,
+      'toUsername': toUsername,
+      'message': message,
+      'postId': postId,
+      'read': false,
+      'sentAt': FieldValue.serverTimestamp(),
+      'createdAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
+  Future<String?> cancelPost(
+    RecyclablePost post, {
+    required String reason,
+    String? by,
+  }) async {
+    if (post.status.isClosed) return 'This post is already closed.';
+    final cleanReason = reason.trim();
+    if (cleanReason.isEmpty || cleanReason.length > 200) {
+      return 'A valid cancellation reason is required.';
+    }
+    final uid = _uid;
+    if (uid == null) {
+      return 'Your session has expired. Please log in again.';
+    }
+    if (uid != post.householdUid && uid != post.acceptedProviderUid) {
+      return 'Only the household or accepted provider can cancel this collection.';
+    }
+
+    final batch = _db.batch();
+    batch.update(_db.collection('posts').doc(post.id), {
+      'status': PostStatus.cancelled.name,
+      'cancelReason': cleanReason,
+      'cancelledBy': by,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    batch.set(_db.collection('collections').doc(post.id), {
+      'status': 'cancelled',
+      'cancelReason': cleanReason,
+      'cancelledBy': uid,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+    if (post.acceptedProviderUid != null) {
+      _batchNotification(
+        batch,
+        id: 'collection-${post.id}-cancelled',
+        fromUid: uid,
+        toUid: uid == post.householdUid
+            ? post.acceptedProviderUid!
+            : post.householdUid!,
+        toUsername: uid == post.householdUid
+            ? post.collectorUsername ?? 'Accepted provider'
+            : post.householdUsername,
+        message: 'The ${post.material} collection was cancelled.',
+        postId: post.id,
+      );
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      debugPrint('Collection cancellation failed: $error');
+      return 'Could not cancel the collection. Please try again.';
+    }
+    post.status = PostStatus.cancelled;
+    post.cancelReason = cleanReason;
+    post.cancelledBy = by;
     notifyListeners();
+    return null;
+  }
+
+  Future<String?> completeCollection(
+    RecyclablePost post, {
+    required bool sold,
+  }) async {
+    if (post.status != PostStatus.accepted) {
+      return 'This collection is no longer active.';
+    }
+    final uid = _uid;
+    if (uid == null) {
+      return 'Your session has expired. Please log in again.';
+    }
+    if (uid != post.acceptedProviderUid) {
+      return 'Only the accepted provider can complete this collection.';
+    }
+    final newStatus = sold ? PostStatus.sold : PostStatus.collected;
+    final completedAt = DateTime.now();
+    final batch = _db.batch();
+    batch.update(_db.collection('posts').doc(post.id), {
+      'status': newStatus.name,
+      'completedAt': Timestamp.fromDate(completedAt),
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    batch.set(_db.collection('collections').doc(post.id), {
+      'status': newStatus.name,
+      'completedAt': Timestamp.fromDate(completedAt),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+    if (post.householdUid != null) {
+      _batchNotification(
+        batch,
+        id: 'collection-${post.id}-complete',
+        fromUid: uid,
+        toUid: post.householdUid!,
+        toUsername: post.householdUsername,
+        message:
+            'The ${post.material} collection was marked ${newStatus.label}.',
+        postId: post.id,
+      );
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      debugPrint('Collection completion failed: $error');
+      return 'Could not update the collection. Please try again.';
+    }
+    post.status = newStatus;
+    post.completedAt = completedAt;
+    notifyListeners();
+    return null;
   }
 
   void markAllRead(String username) {
-    for (final n in _notifications.where((n) => n.toUsername == username)) {
+    for (final n in _notifications.where((n) => !n.read)) {
       n.read = true;
       unawaited(
-        _db.collection('notifications').doc(n.id).update({'read': true}),
+        _db
+            .collection('notifications')
+            .doc(n.id)
+            .update({'read': true})
+            .catchError(
+              (Object e) => debugPrint('Mark read failed for ${n.id}: $e'),
+            ),
       );
     }
     notifyListeners();
@@ -513,9 +872,14 @@ class PostStore extends ChangeNotifier {
   void markRead(AppNotification notification) {
     notification.read = true;
     unawaited(
-      _db.collection('notifications').doc(notification.id).update({
-        'read': true,
-      }),
+      _db
+          .collection('notifications')
+          .doc(notification.id)
+          .update({'read': true})
+          .catchError(
+            (Object e) =>
+                debugPrint('Mark read failed for ${notification.id}: $e'),
+          ),
     );
     notifyListeners();
   }
@@ -552,24 +916,59 @@ class PostStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool notifySuki(SukiContact contact, String message) {
+  Future<bool> notifySuki(SukiContact contact, String message) async {
     if (contact.linkedUsername == null) return false;
-    _notify(contact.linkedUsername!, message);
+    await _notify(contact.linkedUsername!, message);
     notifyListeners();
     return true;
   }
 
-  void _notify(String username, String message, {String? postId}) {
-    final notification = AppNotification(
-      id: newId('notification'),
+  /// Sends a notification to a user identified only by username.
+  Future<void> _notify(
+    String username,
+    String message, {
+    String? postId,
+  }) async {
+    final toUid = await _uidForUsername(username);
+    if (toUid == null) {
+      throw StateError('The notification recipient could not be verified.');
+    }
+    await _sendNotification(
+      toUid: toUid,
       toUsername: username,
       message: message,
       postId: postId,
     );
-    _notifications.add(notification);
-    unawaited(_saveNotification(notification));
   }
 
+  /// FIX: writes a new notification document with an auto-generated id, so
+  /// two senders never collide on the same document.
+  Future<void> _sendNotification({
+    required String toUid,
+    required String toUsername,
+    required String message,
+    String? postId,
+  }) async {
+    final fromUid = _uid;
+    if (fromUid == null) {
+      throw StateError(
+        'A signed-in account is required to send notifications.',
+      );
+    }
+    await _db.collection('notifications').doc().set({
+      'fromUid': fromUid,
+      'toUid': toUid,
+      'toUsername': toUsername,
+      'message': message,
+      'postId': postId,
+      'read': false,
+      'sentAt': FieldValue.serverTimestamp(),
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  /// Used only for the "new post" fan-out. The fixed id (one per post per
+  /// provider) stops the login retry from creating duplicates.
   Future<void> _saveNotificationForUid(
     String toUid,
     String toUsername,
@@ -577,40 +976,17 @@ class PostStore extends ChangeNotifier {
     String? postId,
     required String fromUid,
   }) async {
-    final id = 'post-${postId ?? 'general'}-provider-$toUid';
-    final notification = AppNotification(
-      id: id,
-      toUsername: toUsername,
-      message: message,
-      postId: postId,
-    );
-    _notifications.add(notification);
-    // Do not overwrite `read` on retry. An omitted read field is treated as
-    // unread by the client and lets a durable retry use merge semantics.
-    await _db.collection('notifications').doc(id).set({
+    final id = 'notification-${postId ?? 'general'}-provider-$toUid';
+    final notificationRef = _db.collection('notifications').doc(id);
+    await notificationRef.set({
       'fromUid': fromUid,
       'toUid': toUid,
       'toUsername': toUsername,
       'message': message,
       'postId': postId,
-      'sentAt': Timestamp.fromDate(notification.sentAt),
+      'sentAt': FieldValue.serverTimestamp(),
+      'createdAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
-  }
-
-  Future<void> _saveNotification(AppNotification notification) async {
-    final fromUid = _uid;
-    if (fromUid == null) return;
-    final toUid = await _uidForUsername(notification.toUsername);
-    if (toUid == null) return;
-    await _db.collection('notifications').doc(notification.id).set({
-      'fromUid': fromUid,
-      'toUid': toUid,
-      'toUsername': notification.toUsername,
-      'message': notification.message,
-      'postId': notification.postId,
-      'read': notification.read,
-      'sentAt': Timestamp.fromDate(notification.sentAt),
-    });
   }
 
   Future<void> _retryProviderNotifications(String householdUid) async {
@@ -625,8 +1001,8 @@ class PostStore extends ChangeNotifier {
         final post = _postFromMap(doc.id, doc.data());
         if (post != null) await _notifyAllProviders(post);
       }
-    } catch (_) {
-      // A later online session will retry the fan-out.
+    } catch (error) {
+      debugPrint('Provider notification retry failed: $error');
     }
   }
 
@@ -637,9 +1013,13 @@ class PostStore extends ChangeNotifier {
     final profileData = profile.data();
     _username = (profileData?['username'] as String?) ?? '';
     final role = profileData?['role'] as String?;
+    // FIX: publish this user's username -> uid entry so others can find them.
+    if (_username.isNotEmpty) unawaited(_ensureUsernameEntry(uid, _username));
     _stopRealtimeListeners();
+    _syncError = null;
     _posts.clear();
     _messages.clear();
+    _directMessages.clear();
     _notifications.clear();
     _suki.clear();
     try {
@@ -664,13 +1044,22 @@ class PostStore extends ChangeNotifier {
           .collection('notifications')
           .where('toUid', isEqualTo: uid)
           .snapshots()
-          .listen(_replaceNotifications);
-      await _loadSuki(uid);
+          .listen(
+            _replaceNotifications,
+            onError: (Object error) => _reportSyncError('Notifications', error),
+          );
+      try {
+        await _loadSuki(uid);
+      } catch (error) {
+        debugPrint('Suki contacts failed to load: $error');
+      }
       _watchDirectConversations(uid);
-      unawaited(_retryProviderNotifications(uid));
+      if (role == 'household') {
+        unawaited(_retryProviderNotifications(uid));
+      }
       notifyListeners();
-    } catch (_) {
-      // The local cache remains usable when Firestore is temporarily offline.
+    } catch (error) {
+      debugPrint('Could not start Firestore listeners: $error');
     }
   }
 
@@ -712,6 +1101,9 @@ class PostStore extends ChangeNotifier {
             }
             post.privateDetailsError = previous.privateDetailsError;
             _posts[index] = post;
+            // Keep the offer listener writing into the current post object.
+            final sub = _offerSubscriptions.remove(post.id);
+            if (sub != null) unawaited(sub.cancel());
           }
           if (!post.requiresPrivacyMigration &&
               !post.privateDetailsLoaded &&
@@ -719,10 +1111,13 @@ class PostStore extends ChangeNotifier {
             unawaited(_loadPrivateDetails(post));
           }
           _watchOffers(post);
-          _watchPostMessages(post.id, _uid!);
+          if (post.status == PostStatus.accepted &&
+              (post.householdUid == _uid || post.acceptedProviderUid == _uid)) {
+            _watchPostMessages(post.id, _uid!);
+          }
         }
         notifyListeners();
-      }),
+      }, onError: (Object error) => _reportSyncError('Posts ($source)', error)),
     );
   }
 
@@ -734,7 +1129,7 @@ class PostStore extends ChangeNotifier {
         .collection('posts')
         .doc(post.id)
         .collection('offers');
-    if (post.householdUsername != _currentUsername) {
+    if (post.householdUid != uid) {
       query = query.where('providerUid', isEqualTo: uid);
     }
     _offerSubscriptions[post.id] = query.snapshots().listen((snapshot) {
@@ -746,7 +1141,7 @@ class PostStore extends ChangeNotifier {
               .whereType<PriceOffer>(),
         );
       notifyListeners();
-    });
+    }, onError: (Object error) => _reportSyncError('Offers', error));
   }
 
   String get _currentUsername => _username;
@@ -798,13 +1193,21 @@ class PostStore extends ChangeNotifier {
       ref
           .where('fromUid', isEqualTo: uid)
           .snapshots()
-          .listen((snapshot) => onSnapshot('from', snapshot)),
+          .listen(
+            (snapshot) => onSnapshot('from', snapshot),
+            onError: (Object e) =>
+                debugPrint('Post messages (from) for $postId failed: $e'),
+          ),
     );
     subscriptions.add(
       ref
           .where('toUid', isEqualTo: uid)
           .snapshots()
-          .listen((snapshot) => onSnapshot('to', snapshot)),
+          .listen(
+            (snapshot) => onSnapshot('to', snapshot),
+            onError: (Object e) =>
+                debugPrint('Post messages (to) for $postId failed: $e'),
+          ),
     );
     _messageSubscriptions[postId] = subscriptions;
   }
@@ -834,11 +1237,15 @@ class PostStore extends ChangeNotifier {
         .collection('directConversations')
         .where('memberUids', arrayContains: uid)
         .snapshots()
-        .listen((snapshot) {
-          for (final doc in snapshot.docs) {
-            _watchDirectMessages(doc.id, uid);
-          }
-        });
+        .listen(
+          (snapshot) {
+            for (final doc in snapshot.docs) {
+              _watchDirectMessages(doc.id, uid);
+            }
+          },
+          onError: (Object e) =>
+              debugPrint('Direct conversation listener failed: $e'),
+        );
   }
 
   void _watchDirectMessages(String conversationId, String uid) {
@@ -896,13 +1303,21 @@ class PostStore extends ChangeNotifier {
       ref
           .where('fromUid', isEqualTo: uid)
           .snapshots()
-          .listen((snapshot) => onSnapshot('from', snapshot)),
+          .listen(
+            (snapshot) => onSnapshot('from', snapshot),
+            onError: (Object e) =>
+                debugPrint('Direct messages (from) failed: $e'),
+          ),
     );
     subscriptions.add(
       ref
           .where('toUid', isEqualTo: uid)
           .snapshots()
-          .listen((snapshot) => onSnapshot('to', snapshot)),
+          .listen(
+            (snapshot) => onSnapshot('to', snapshot),
+            onError: (Object e) =>
+                debugPrint('Direct messages (to) failed: $e'),
+          ),
     );
     _directMessageSubscriptions[conversationId] = subscriptions;
   }
@@ -946,9 +1361,11 @@ class PostStore extends ChangeNotifier {
     super.dispose();
   }
 
-  Future<void> _savePost(RecyclablePost post) async {
+  Future<void> _savePost(RecyclablePost post, {bool isNew = false}) async {
     final uid = _uid;
-    if (uid == null) return;
+    if (uid == null) {
+      throw StateError('A signed-in account is required to save this post.');
+    }
     post.householdUid ??= uid;
     var photoUrl = post.photoUrl;
     if (post.photo != null) {
@@ -965,9 +1382,7 @@ class PostStore extends ChangeNotifier {
     final publicData = <String, dynamic>{
       'householdUid': post.householdUid,
       'householdUsername': post.householdUsername,
-      'householdName': post.anonymous
-          ? 'Anonymous household'
-          : 'Household',
+      'householdName': post.anonymous ? 'Anonymous household' : 'Household',
       'material': post.material,
       'quantity': post.quantity,
       'unit': post.unit,
@@ -993,7 +1408,10 @@ class PostStore extends ChangeNotifier {
       'completedAt': post.completedAt == null
           ? null
           : Timestamp.fromDate(post.completedAt!),
-      'createdAt': Timestamp.fromDate(post.createdAt),
+      'createdAt': isNew
+          ? FieldValue.serverTimestamp()
+          : Timestamp.fromDate(post.createdAt),
+      'updatedAt': FieldValue.serverTimestamp(),
       'schemaVersion': 2,
     };
 
@@ -1025,17 +1443,34 @@ class PostStore extends ChangeNotifier {
     await batch.commit();
   }
 
-  Future<void> _saveOffer(RecyclablePost post, PriceOffer offer) async {
+  Future<void> _saveOffer(
+    RecyclablePost post,
+    PriceOffer offer, {
+    required bool isNew,
+  }) async {
     final uid = _uid;
-    if (uid == null) return;
+    if (uid == null) {
+      throw StateError('A signed-in account is required to save this offer.');
+    }
+    if (post.householdUid == null) {
+      throw StateError('The household account could not be verified.');
+    }
     await _db
         .collection('posts')
         .doc(post.id)
         .collection('offers')
         .doc(offer.id)
         .set({
+          'postId': post.id,
+          'householdId': post.householdUid,
+          'offererId': uid,
+          'offererRole': offer.isJunkShop ? 'junkShop' : 'collector',
+          'price': offer.amount,
+          'createdAt': isNew
+              ? FieldValue.serverTimestamp()
+              : Timestamp.fromDate(offer.sentAt),
           'collectorUsername': offer.collectorUsername,
-          'providerUid': offer.providerUid ?? uid,
+          'providerUid': uid,
           'collectorName': offer.collectorName,
           'collectorPhone': offer.collectorPhone,
           'isJunkShop': offer.isJunkShop,
@@ -1043,17 +1478,22 @@ class PostStore extends ChangeNotifier {
           'unit': offer.unit,
           'message': offer.message,
           'status': offer.status.name,
-          'sentAt': Timestamp.fromDate(offer.sentAt),
+          'sentAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
   }
 
+  /// FIX: takes the recipient uid directly instead of looking it up by
+  /// username (that query was always denied by the security rules).
   Future<void> _savePostMessage(
     PostMessage message, {
+    required String toUid,
     Uint8List? photoBytes,
   }) async {
     final uid = _uid;
-    if (uid == null) return;
-    final toUid = await _uidForUsername(message.toUsername);
+    if (uid == null) {
+      throw StateError('A signed-in account is required to send messages.');
+    }
     String? photoUrl;
     if (photoBytes != null) {
       final ref = FirebaseService.storage.ref(
@@ -1079,8 +1519,9 @@ class PostStore extends ChangeNotifier {
           'text': message.text,
           'photoUrl': photoUrl,
           'read': false,
-          'sentAt': Timestamp.fromDate(message.sentAt),
-        });
+          'sentAt': FieldValue.serverTimestamp(),
+          'createdAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
   }
 
   Future<void> _saveDirectMessage(
@@ -1088,15 +1529,19 @@ class PostStore extends ChangeNotifier {
     Uint8List? photoBytes,
   }) async {
     final uid = _uid;
-    if (uid == null) return;
+    if (uid == null) {
+      throw StateError('A signed-in account is required to send messages.');
+    }
     final toUid = await _uidForUsername(message.toUsername);
-    if (toUid == null) return;
+    if (toUid == null) {
+      throw StateError('The direct-message recipient could not be verified.');
+    }
     final conversationId = [message.fromUsername, message.toUsername]..sort();
     final conversationKey = conversationId.join('__');
     await _db.collection('directConversations').doc(conversationKey).set({
-      'memberUids': [uid, toUid],
+      'memberUids': [uid, toUid]..sort(),
       'memberUsernames': conversationId,
-      'updatedAt': Timestamp.fromDate(message.sentAt),
+      'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
     String? photoUrl;
     if (photoBytes != null) {
@@ -1123,8 +1568,9 @@ class PostStore extends ChangeNotifier {
           'text': message.text,
           'photoUrl': photoUrl ?? message.photoUrl,
           'read': false,
-          'sentAt': Timestamp.fromDate(message.sentAt),
-        });
+          'sentAt': FieldValue.serverTimestamp(),
+          'createdAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
   }
 
   Future<void> _saveSuki(SukiContact contact) async {
@@ -1137,7 +1583,7 @@ class PostStore extends ChangeNotifier {
       'phone': contact.phone,
       'address': contact.address,
       'linkedUsername': contact.linkedUsername,
-      'addedAt': Timestamp.fromDate(contact.addedAt),
+      'addedAt': FieldValue.serverTimestamp(),
     });
   }
 
@@ -1253,7 +1699,7 @@ class PostStore extends ChangeNotifier {
     String postId,
     Map<String, dynamic> data,
   ) {
-    final amount = (data['amount'] as num?)?.toDouble();
+    final amount = ((data['price'] ?? data['amount']) as num?)?.toDouble();
     if (amount == null) return null;
     return PriceOffer(
       id: id,
@@ -1261,8 +1707,10 @@ class PostStore extends ChangeNotifier {
       collectorUsername: (data['collectorUsername'] as String?) ?? '',
       collectorName: (data['collectorName'] as String?) ?? '',
       collectorPhone: (data['collectorPhone'] as String?) ?? '',
-      isJunkShop: data['isJunkShop'] == true,
-      providerUid: data['providerUid'] as String?,
+      isJunkShop:
+          data['isJunkShop'] == true || data['offererRole'] == 'junkShop',
+      providerUid:
+          (data['offererId'] as String?) ?? data['providerUid'] as String?,
       amount: amount,
       unit: (data['unit'] as String?) ?? 'total',
       message: (data['message'] as String?) ?? '',
@@ -1270,7 +1718,7 @@ class PostStore extends ChangeNotifier {
         (value) => value.name == data['status'],
         orElse: () => OfferStatus.pending,
       ),
-      sentAt: _date(data['sentAt']),
+      sentAt: _date(data['createdAt']) ?? _date(data['sentAt']),
     );
   }
 
@@ -1297,9 +1745,33 @@ class PostStore extends ChangeNotifier {
     }
   }
 
+  /// FIX: creates this user's public username -> uid entry once.
+  Future<void> _ensureUsernameEntry(String uid, String username) async {
+    try {
+      final ref = _db.collection('usernames').doc(username);
+      if (!(await ref.get()).exists) await ref.set({'uid': uid});
+    } catch (error) {
+      debugPrint('Username directory update failed: $error');
+    }
+  }
+
+  /// FIX: looks up the public username directory first. The old version
+  /// queried the users collection by username, which the rules always denied
+  /// because household profiles are private.
   Future<String?> _uidForUsername(String username) async {
+    try {
+      final entry = await _db.collection('usernames').doc(username).get();
+      final uid = entry.data()?['uid'] as String?;
+      if (uid != null) return uid;
+    } catch (error) {
+      debugPrint('Username directory lookup failed: $error');
+    }
+    // Fallback for users who haven't logged in since the directory existed.
+    // Approved providers are readable, so constrain the query to them.
     final result = await _db
         .collection('users')
+        .where('role', whereIn: ['collector', 'junkShop'])
+        .where('status', isEqualTo: 'approved')
         .where('username', isEqualTo: username)
         .limit(1)
         .get();

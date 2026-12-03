@@ -19,6 +19,26 @@ class PostChatPage extends StatefulWidget {
 
 class _PostChatPageState extends State<PostChatPage> {
   final _controller = TextEditingController();
+  bool _sending = false;
+
+  /// The store replaces post objects when Firestore sends an update, so
+  /// always use the newest copy (status, accepted provider, offers).
+  RecyclablePost get _post =>
+      context.read<PostStore>().postById(widget.post.id) ?? widget.post;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      context
+          .read<PostStore>()
+          .markPostMessagesRead(widget.post.id)
+          .catchError(
+            (Object error) => debugPrint('Mark messages read failed: $error'),
+          );
+    });
+  }
 
   @override
   void dispose() {
@@ -26,7 +46,8 @@ class _PostChatPageState extends State<PostChatPage> {
     super.dispose();
   }
 
-  void _send() {
+  Future<void> _send() async {
+    if (_sending) return;
     final user = context.read<AppProvider>().currentUser;
     if (user == null) return;
     final existing = context.read<PostStore>().messagesFor(
@@ -36,52 +57,86 @@ class _PostChatPageState extends State<PostChatPage> {
     final fallbackRecipient = existing.reversed
         .map((m) => m.fromUsername)
         .firstWhere((username) => username != user.username, orElse: () => '');
-    final error = context.read<PostStore>().sendMessage(
-      post: widget.post,
-      fromUsername: user.username,
-      fromName: user.fullName,
-      text: _controller.text,
-      recipientUsername:
-          widget.recipientUsername ??
-          (fallbackRecipient.isEmpty ? null : fallbackRecipient),
-    );
-    if (error != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error)));
-      return;
+    setState(() => _sending = true);
+    try {
+      final error = await context.read<PostStore>().sendMessage(
+        post: _post,
+        fromUsername: user.username,
+        fromName: user.fullName,
+        text: _controller.text,
+        recipientUsername:
+            widget.recipientUsername ??
+            (fallbackRecipient.isEmpty ? null : fallbackRecipient),
+      );
+      if (!mounted) return;
+      if (error != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error)));
+      }
+      if (error == null || error.startsWith('Your message was sent')) {
+        _controller.clear();
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
     }
-    _controller.clear();
   }
 
   Future<void> _sendPhoto() async {
+    if (_sending) return;
     final user = context.read<AppProvider>().currentUser;
     if (user == null) return;
     final file = await ImagePicker().pickImage(source: ImageSource.gallery);
     if (file == null || !mounted) return;
-    final error = await context.read<PostStore>().sendPostPhotoMessage(
-      post: widget.post,
-      fromUsername: user.username,
-      fromName: user.fullName,
-      bytes: await file.readAsBytes(),
-      recipientUsername: widget.recipientUsername,
-    );
-    if (!mounted || error == null) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+    setState(() => _sending = true);
+    try {
+      final error = await context.read<PostStore>().sendPostPhotoMessage(
+        post: _post,
+        fromUsername: user.username,
+        fromName: user.fullName,
+        bytes: await file.readAsBytes(),
+        recipientUsername: widget.recipientUsername,
+      );
+      if (!mounted || error == null) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error)));
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final user = context.watch<AppProvider>().currentUser;
     final username = user?.username ?? '';
-    final messages = context.watch<PostStore>().messagesFor(
-      widget.post.id,
-      username,
-    );
+    final store = context.watch<PostStore>();
+    final post = store.postById(widget.post.id) ?? widget.post;
+    final messages = store.messagesFor(widget.post.id, username);
+    final isHousehold = post.householdUsername == username;
+    final otherName = isHousehold
+        ? (post.acceptedOffer?.collectorName ??
+              post.collectorUsername ??
+              'Collector')
+        : post.displayHouseholdName;
+    final chatOpen = post.status == PostStatus.accepted;
 
     return Scaffold(
-      appBar: HeaderAppBar(title: Text('Chat • ${widget.post.material}')),
+      appBar: HeaderAppBar(title: Text('Chat • ${post.material}')),
       body: Column(
         children: [
+          Material(
+            color: Theme.of(context).colorScheme.primaryContainer,
+            child: ListTile(
+              dense: true,
+              leading: const Icon(Icons.handshake_outlined),
+              title: Text('With $otherName'),
+              subtitle: Text(
+                chatOpen
+                    ? 'Arrange the pickup time and details here.'
+                    : 'This collection is ${post.status.label.toLowerCase()}. '
+                          'Chat is closed.',
+              ),
+            ),
+          ),
           Expanded(
             child: messages.isEmpty
                 ? const Center(
@@ -123,9 +178,8 @@ class _PostChatPageState extends State<PostChatPage> {
                                     width: 220,
                                     height: 160,
                                     fit: BoxFit.cover,
-                                    errorBuilder: (_, _, _) => const Text(
-                                      'Photo unavailable',
-                                    ),
+                                    errorBuilder: (_, _, _) =>
+                                        const Text('Photo unavailable'),
                                   ),
                                 ],
                               ],
@@ -142,7 +196,7 @@ class _PostChatPageState extends State<PostChatPage> {
               child: Row(
                 children: [
                   IconButton(
-                    onPressed: _sendPhoto,
+                    onPressed: _sending || !chatOpen ? null : _sendPhoto,
                     tooltip: 'Send photo',
                     icon: const Icon(Icons.photo_library_outlined),
                   ),
@@ -151,12 +205,22 @@ class _PostChatPageState extends State<PostChatPage> {
                       controller: _controller,
                       textInputAction: TextInputAction.send,
                       onSubmitted: (_) => _send(),
+                      enabled: !_sending && chatOpen,
                       decoration: const InputDecoration(
                         hintText: 'Write a message...',
                       ),
                     ),
                   ),
-                  IconButton(onPressed: _send, icon: const Icon(Icons.send)),
+                  IconButton(
+                    onPressed: _sending || !chatOpen ? null : _send,
+                    icon: _sending
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.send),
+                  ),
                 ],
               ),
             ),

@@ -2,43 +2,86 @@ rules_version = '2';
 
 service firebase.storage {
   match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function profile(uid) {
+      return firestore.get(/databases/(default)/documents/users/$(uid)).data;
+    }
+
+    function approvedMember() {
+      return signedIn() &&
+        profile(request.auth.uid).status == 'approved' &&
+        profile(request.auth.uid).role in
+          ['household', 'collector', 'junkShop', 'admin'];
+    }
+
+    function approvedAdmin() {
+      return approvedMember() && profile(request.auth.uid).role == 'admin';
+    }
+
+    function registrationOwner(uid) {
+      return signedIn() &&
+        request.auth.uid == uid &&
+        profile(uid).status in ['pending', 'approved'];
+    }
+
+    function conversationParticipant(conversationId) {
+      return approvedMember() &&
+        (firestore.exists(
+          /databases/(default)/documents/directConversations/$(conversationId)
+        )
+          ? request.auth.uid in firestore.get(
+              /databases/(default)/documents/directConversations/$(conversationId)
+            ).data.memberUids
+          : firestore.get(
+              /databases/(default)/documents/posts/$(conversationId)
+            ).data.status == 'accepted' &&
+            (firestore.get(
+              /databases/(default)/documents/posts/$(conversationId)
+            ).data.householdUid == request.auth.uid ||
+             firestore.get(
+               /databases/(default)/documents/posts/$(conversationId)
+             ).data.acceptedProviderUid == request.auth.uid));
+    }
+
     match /users/{uid}/profile/{fileName} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null && request.auth.uid == uid
-        && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+      allow read: if approvedMember();
+      allow write: if approvedMember() &&
+        request.auth.uid == uid &&
+        request.resource.size < 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png|gif|webp)');
     }
 
     match /users/{uid}/verification/{fileName} {
-      allow read: if request.auth != null
-        && (request.auth.uid == uid ||
-            get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin');
-      allow write: if request.auth != null && request.auth.uid == uid
-        && request.resource.size < 5 * 1024 * 1024;
+      allow read: if approvedAdmin() ||
+        (registrationOwner(uid) && request.auth.uid == uid);
+      allow write: if registrationOwner(uid) &&
+        request.resource.size < 5 * 1024 * 1024 &&
+        request.resource.contentType in [
+          'image/jpeg',
+          'image/png',
+          'application/pdf',
+          'application/msword',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        ];
     }
 
     match /posts/{uid}/{postId}/{fileName} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null && request.auth.uid == uid
-        && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+      allow read: if approvedMember();
+      allow write: if approvedMember() &&
+        request.auth.uid == uid &&
+        profile(uid).role == 'household' &&
+        request.resource.size < 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png)');
     }
 
     match /messages/{conversationId}/{messageId}.jpg {
-      allow read: if request.auth != null &&
-        (exists(/databases/(default)/documents/directConversations/$(conversationId))
-          ? request.auth.uid in get(/databases/(default)/documents/directConversations/$(conversationId)).data.memberUids
-          : get(/databases/(default)/documents/posts/$(conversationId)).data.status == 'accepted' &&
-            (get(/databases/(default)/documents/posts/$(conversationId)).data.householdUid == request.auth.uid ||
-             get(/databases/(default)/documents/posts/$(conversationId)).data.acceptedProviderUid == request.auth.uid));
-      allow write: if request.auth != null &&
-        (exists(/databases/(default)/documents/directConversations/$(conversationId))
-          ? request.auth.uid in get(/databases/(default)/documents/directConversations/$(conversationId)).data.memberUids
-          : get(/databases/(default)/documents/posts/$(conversationId)).data.status == 'accepted' &&
-            (get(/databases/(default)/documents/posts/$(conversationId)).data.householdUid == request.auth.uid ||
-             get(/databases/(default)/documents/posts/$(conversationId)).data.acceptedProviderUid == request.auth.uid))
-        && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+      allow read: if conversationParticipant(conversationId);
+      allow write: if conversationParticipant(conversationId) &&
+        request.resource.size < 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png)');
     }
 
     match /{allPaths=**} {

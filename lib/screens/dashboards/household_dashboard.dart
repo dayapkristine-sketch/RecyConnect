@@ -16,6 +16,7 @@ import '../../widgets/cancel_reason_dialog.dart';
 import '../../widgets/header_background.dart';
 import '../../widgets/osm_map.dart';
 import '../../widgets/post_widgets.dart';
+import '../../widgets/refresh_widgets.dart';
 import '../../widgets/service_tile.dart';
 import '../../widgets/theme_toggle.dart';
 import '../auth/logout_loading_page.dart';
@@ -24,6 +25,7 @@ import '../shared/my_feedback_page.dart';
 import '../shared/notifications_page.dart';
 import '../shared/provider_profile_page.dart';
 import '../shared/post_chat_page.dart';
+import '../shared/offers_page.dart';
 import '../shared/communication_page.dart';
 import '../shared/edit_profile_page.dart';
 
@@ -42,14 +44,24 @@ class _HouseholdDashboardState extends State<HouseholdDashboard> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: IndexedStack(
-        index: _index,
+      body: Column(
         children: [
-          _HomeTab(onNavigate: _go),
-          const _DirectoryTab(),
-          _PostTab(onPosted: () => _go(3)), // after posting, jump to History
-          const _HistoryTab(),
-          const _ProfileTab(),
+          const SyncErrorBanner(),
+          Expanded(
+            child: AppRefresh(
+              child: IndexedStack(
+                index: _index,
+                children: [
+                  _HomeTab(onNavigate: _go),
+                  const _DirectoryTab(),
+                  // after posting, jump to History
+                  _PostTab(onPosted: () => _go(3)),
+                  const _HistoryTab(),
+                  const _ProfileTab(),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
@@ -219,6 +231,15 @@ class _HomeTab extends StatelessWidget {
                     onTap: () => onNavigate(2),
                   ),
                   ServiceTile(
+                    icon: Icons.local_offer_outlined,
+                    label: 'Offers',
+                    badge: store.pendingOfferCount(username),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const OffersPage()),
+                    ),
+                  ),
+                  ServiceTile(
                     icon: Icons.groups_outlined,
                     label: 'Collectors',
                     onTap: () => onNavigate(1),
@@ -239,6 +260,7 @@ class _HomeTab extends StatelessWidget {
                   ServiceTile(
                     icon: Icons.forum_outlined,
                     label: 'Messages',
+                    badge: store.conversationPosts(username).length,
                     onTap: () => Navigator.push(
                       context,
                       MaterialPageRoute(
@@ -452,6 +474,7 @@ class _HomeTab extends StatelessWidget {
                       ],
                     ),
                   ),
+                  const RefreshButton(),
                   IconButton(
                     onPressed: () => Navigator.push(
                       context,
@@ -905,7 +928,7 @@ class _PostTabState extends State<_PostTab> {
       ),
     );
     if (!mounted) return;
-    if (error != null) {
+    if (error != null && !error.startsWith('Your post was saved')) {
       setState(() => _submitting = false);
       _snack(error);
       return;
@@ -921,7 +944,7 @@ class _PostTabState extends State<_PostTab> {
       _schedule = 'As soon as possible';
       _submitting = false;
     });
-    _snack('Your post is live. Collectors can now see it.');
+    _snack(error ?? 'Your post is live. Collectors can now see it.');
     widget.onPosted();
   }
 
@@ -1388,10 +1411,9 @@ class _HistoryTab extends StatelessWidget {
                           ),
                         );
                         if (confirmed != true || !context.mounted) return;
-                        final error =
-                            await context
-                                .read<PostStore>()
-                                .migrateLegacyPostsForCurrentHousehold();
+                        final error = await context
+                            .read<PostStore>()
+                            .migrateLegacyPostsForCurrentHousehold();
                         if (!context.mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
@@ -1440,26 +1462,41 @@ class _HistoryTab extends StatelessWidget {
   }
 }
 
-class _HouseholdPostCard extends StatelessWidget {
+class _HouseholdPostCard extends StatefulWidget {
   const _HouseholdPostCard({required this.post});
   final RecyclablePost post;
 
+  @override
+  State<_HouseholdPostCard> createState() => _HouseholdPostCardState();
+}
+
+class _HouseholdPostCardState extends State<_HouseholdPostCard> {
+  bool _cancelling = false;
+
   Future<void> _cancel(BuildContext context) async {
+    if (_cancelling) return;
     final reason = await askCancelReason(context);
     if (reason == null || !context.mounted) return;
     final me = context.read<AppProvider>().currentUser;
-    final err = context.read<PostStore>().cancelPost(
-      post,
-      reason: reason,
-      by: me?.username ?? '',
-    );
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(err ?? 'Post cancelled.')));
+    setState(() => _cancelling = true);
+    try {
+      final err = await context.read<PostStore>().cancelPost(
+        widget.post,
+        reason: reason,
+        by: me?.username ?? '',
+      );
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(err ?? 'Collection cancelled.')));
+    } finally {
+      if (mounted) setState(() => _cancelling = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final store = context.read<PostStore>();
+    final post = widget.post;
     final muted = TextStyle(fontSize: 12, color: AppTheme.muted(context));
     final comparableOffers = [...post.offers]
       ..sort(
@@ -1513,93 +1550,38 @@ class _HouseholdPostCard extends StatelessWidget {
                 style: const TextStyle(color: Colors.red, fontSize: 12),
               ),
 
-            // ----- offers (only while the post is still open)
+            // ----- offers live on their own page (Offers), not in history
             if (post.status == PostStatus.posted) ...[
               const Divider(height: 24),
-              Text(
-                post.offers.isEmpty
-                    ? 'Waiting for collectors to send offers...'
-                    : 'Price offers (${post.offers.length})',
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-              if (bestOffer != null &&
-                  bestOffer.estimatedTotalFor(post) != null)
-                Card(
-                  color: Theme.of(context).colorScheme.primaryContainer,
-                  child: ListTile(
-                    leading: const Icon(Icons.recommend_outlined),
-                    title: const Text('Best comparable offer'),
-                    subtitle: Text(
-                      '${bestOffer.collectorName}: ₱${fmtMoney(bestOffer.estimatedTotalFor(post)!)} estimated total. '
-                      'Based on the posted quantity and compatible unit.',
+              Row(
+                children: [
+                  Icon(
+                    post.offers.isEmpty
+                        ? Icons.hourglass_empty_rounded
+                        : Icons.local_offer_outlined,
+                    color: AppTheme.brand(context),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      post.offers.isEmpty
+                          ? 'Waiting for collectors to send offers...'
+                          : '${post.offers.length} offer(s) received'
+                                '${bestOffer?.estimatedTotalFor(post) == null ? '' : ' • best ≈ ₱${fmtMoney(bestOffer!.estimatedTotalFor(post)!)}'}',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ),
-                ),
-              ...comparableOffers.map(
-                (o) => Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${o.collectorName}${o.isJunkShop ? ' (Junk Shop)' : ''}',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            Text(
-                              o.label,
-                              style: TextStyle(
-                                color: AppTheme.brand(context),
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            if (o.message.isNotEmpty)
-                              Text(o.message, style: muted),
-                            if (post.status == PostStatus.accepted &&
-                                o.status == OfferStatus.accepted)
-                              OutlinedButton.icon(
-                                onPressed: () => Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => PostChatPage(
-                                      post: post,
-                                      recipientUsername: o.collectorUsername,
-                                    ),
-                                  ),
-                                ),
-                                icon: const Icon(Icons.chat_outlined, size: 16),
-                                label: const Text('Message'),
-                              ),
-                          ],
+                  if (post.offers.isNotEmpty)
+                    FilledButton.tonal(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => OffersPage(postId: post.id),
                         ),
                       ),
-                      if (o.status == OfferStatus.pending) ...[
-                        TextButton(
-                          onPressed: () async {
-                            await store.respondOffer(post, o, accept: false);
-                          },
-                          child: const Text('Decline'),
-                        ),
-                        FilledButton(
-                          onPressed: () async {
-                            await store.respondOffer(post, o, accept: true);
-                          },
-                          child: const Text('Accept'),
-                        ),
-                      ] else
-                        Text(
-                          o.status == OfferStatus.declined
-                              ? 'Declined'
-                              : 'Accepted',
-                          style: muted,
-                        ),
-                    ],
-                  ),
-                ),
+                      child: const Text('View offers'),
+                    ),
+                ],
               ),
             ],
 
@@ -1636,6 +1618,19 @@ class _HouseholdPostCard extends StatelessWidget {
                   ),
                 ],
               ),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => PostChatPage(
+                      post: post,
+                      recipientUsername: post.acceptedOffer!.collectorUsername,
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.chat_outlined),
+                label: const Text('Message collector'),
+              ),
             ],
 
             const SizedBox(height: 8),
@@ -1657,7 +1652,7 @@ class _HouseholdPostCard extends StatelessWidget {
                 ),
                 if (!post.status.isClosed)
                   TextButton.icon(
-                    onPressed: () => _cancel(context),
+                    onPressed: _cancelling ? null : () => _cancel(context),
                     icon: const Icon(Icons.cancel_outlined, color: Colors.red),
                     label: const Text(
                       'Cancel post',

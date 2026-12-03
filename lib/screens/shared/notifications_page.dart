@@ -6,7 +6,11 @@ import '../../providers/app_provider.dart';
 import '../../providers/post_store.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/header_background.dart';
+import '../../widgets/refresh_widgets.dart';
+import '../../utils/location_helper.dart';
 import 'communication_page.dart';
+import 'offers_page.dart';
+import 'request_details_page.dart';
 import 'post_chat_page.dart';
 
 class NotificationsPage extends StatelessWidget {
@@ -22,73 +26,105 @@ class NotificationsPage extends StatelessWidget {
       appBar: HeaderAppBar(
         title: const Text('Notifications'),
         actions: [
+          const RefreshButton(),
           TextButton(
             onPressed: list.isEmpty ? null : () => store.markAllRead(username),
             child: const Text('Mark all read'),
           ),
         ],
       ),
-      body: list.isEmpty
-          ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+      body: AppRefresh(
+        child: list.isEmpty
+            ? ListView(
                 children: [
-                  Icon(
-                    Icons.notifications_none_rounded,
-                    size: 56,
-                    color: AppTheme.brand(context),
-                  ),
-                  const SizedBox(height: 10),
-                  const Text(
-                    'No notifications yet',
-                    style: TextStyle(fontWeight: FontWeight.bold),
+                  const SizedBox(height: 200),
+                  Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.notifications_none_rounded,
+                          size: 56,
+                          color: AppTheme.brand(context),
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'No notifications yet',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
-              ),
-            )
-          : ListView.separated(
-              itemCount: list.length,
-              separatorBuilder: (_, _) => const Divider(height: 1),
-              itemBuilder: (_, i) {
-                final n = list[i];
-                return ListTile(
-                  leading: Icon(
-                    n.read
-                        ? Icons.notifications_none_rounded
-                        : Icons.notifications_active_rounded,
-                    color: AppTheme.brand(context),
-                  ),
-                  title: Text(
-                    n.message,
-                    style: TextStyle(
-                      fontWeight: n.read ? FontWeight.normal : FontWeight.bold,
+              )
+            : ListView.separated(
+                itemCount: list.length,
+                separatorBuilder: (_, _) => const Divider(height: 1),
+                itemBuilder: (_, i) {
+                  final n = list[i];
+                  return ListTile(
+                    leading: Icon(
+                      n.read
+                          ? Icons.notifications_none_rounded
+                          : Icons.notifications_active_rounded,
+                      color: AppTheme.brand(context),
                     ),
-                  ),
-                  subtitle: Text(
-                    fmtDateTime(n.sentAt),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppTheme.muted(context),
-                    ),
-                  ),
-                  onTap: () {
-                    store.markRead(n);
-                    final post = n.postId == null
-                        ? null
-                        : store.postById(n.postId!);
-                    if (!context.mounted) return;
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => post == null
-                            ? const CommunicationPage()
-                            : PostChatPage(post: post),
+                    title: Text(
+                      n.message,
+                      style: TextStyle(
+                        fontWeight: n.read
+                            ? FontWeight.normal
+                            : FontWeight.bold,
                       ),
-                    );
-                  },
-                );
-              },
-            ),
+                    ),
+                    subtitle: Text(
+                      fmtDateTime(n.sentAt),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.muted(context),
+                      ),
+                    ),
+                    onTap: () {
+                      store.markRead(n);
+                      final post = n.postId == null
+                          ? null
+                          : store.postById(n.postId!);
+                      if (!context.mounted) return;
+                      // Open the screen that matches the notification:
+                      // active collection -> chat, open post -> offers (owner)
+                      // or offer form (collector), otherwise messages.
+                      final Widget page;
+                      if (post == null) {
+                        page = const CommunicationPage();
+                      } else if (post.status == PostStatus.accepted) {
+                        page = PostChatPage(post: post);
+                      } else if (post.status == PostStatus.posted &&
+                          post.householdUsername == username) {
+                        page = OffersPage(postId: post.id);
+                      } else if (post.status == PostStatus.posted) {
+                        page = RequestDetailsPage(
+                          post: post,
+                          loc: const LocationResult(oroquietaCenter, false),
+                        );
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'This ${post.material} post is ${post.status.label.toLowerCase()}.',
+                            ),
+                          ),
+                        );
+                        return;
+                      }
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => page),
+                      );
+                    },
+                  );
+                },
+              ),
+      ),
     );
   }
 }

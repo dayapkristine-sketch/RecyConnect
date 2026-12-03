@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../widgets/refresh_widgets.dart';
+
 import '../../models/feedback_model.dart';
 import '../../models/user_model.dart';
 import '../../providers/app_provider.dart';
@@ -22,6 +24,7 @@ class AdminReportsPage extends StatelessWidget {
       child: Scaffold(
         appBar: HeaderAppBar(
           title: const Text('Reports & ratings'),
+          actions: const [RefreshButton()],
           bottom: TabBar(
             tabs: [
               Tab(text: open > 0 ? 'Reports ($open open)' : 'Reports'),
@@ -29,7 +32,9 @@ class AdminReportsPage extends StatelessWidget {
             ],
           ),
         ),
-        body: const TabBarView(children: [_ReportsTab(), _RatingsTab()]),
+        body: const AppRefresh(
+          child: TabBarView(children: [_ReportsTab(), _RatingsTab()]),
+        ),
       ),
     );
   }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../providers/app_provider.dart';
+import '../../providers/post_store.dart';
 import '../../services/biometric_service.dart';
 import '../../services/firebase_service.dart';
 import '../../services/push_notification_service.dart';
@@ -25,17 +26,30 @@ class _LogoutLoadingPageState extends State<LogoutLoadingPage> {
   Future<void> _signOut() async {
     BiometricService.resetSession();
     final minimumLoadingTime = Future<void>.delayed(const Duration(seconds: 2));
-    final pushError = await PushNotificationService.stopForCurrentUser();
-    await FirebaseService.signOut();
-    await minimumLoadingTime;
-    if (!mounted) return;
-    context.read<AppProvider>().logout();
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(
-        builder: (_) => LoginPage(initialMessage: pushError),
-      ),
-      (_) => false,
-    );
+    try {
+      final pushError = await PushNotificationService.stopForCurrentUser();
+      await FirebaseService.signOut();
+      await minimumLoadingTime;
+      if (!mounted) return;
+      context.read<AppProvider>().logout();
+      // Stop the previous account's live listeners and clear its data.
+      context.read<PostStore>().clear();
+      final message = [
+        'You have been logged out successfully.',
+        ?pushError,
+      ].join('\n');
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => LoginPage(initialMessage: message)),
+        (_) => false,
+      );
+    } catch (_) {
+      await minimumLoadingTime;
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not log out. Please try again.')),
+      );
+    }
   }
 
   @override

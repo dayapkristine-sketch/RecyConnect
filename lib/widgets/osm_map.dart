@@ -37,8 +37,8 @@ TileLayer osmTileLayer({VoidCallback? onTileError}) => TileLayer(
 );
 
 /// Attribution is required by OpenStreetMap's license.
-Widget osmAttribution() => RichAttributionWidget(
-  attributions: [TextSourceAttribution('OpenStreetMap contributors')],
+Widget osmAttribution() => ExpandableAttributionLayer(
+  expandedBuilder: (_) => const Text('© OpenStreetMap contributors'),
 );
 
 Widget pinIcon({Color color = Colors.red, double size = 44}) =>

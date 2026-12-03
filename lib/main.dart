@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:provider/provider.dart';
 
@@ -10,6 +12,7 @@ import 'providers/app_provider.dart';
 import 'providers/post_store.dart';
 import 'models/user_model.dart';
 import 'services/push_notification_service.dart';
+import 'services/session_loader.dart';
 import 'screens/admin/admin_dashboard.dart';
 import 'screens/auth/login_page.dart';
 import 'screens/auth/loading_page.dart';
@@ -45,6 +48,9 @@ class _StartupAppState extends State<StartupApp> {
       await Firebase.initializeApp(
         options: DefaultFirebaseOptions.currentPlatform,
       );
+      if (kIsWeb) {
+        await FirebaseAuth.instance.setPersistence(Persistence.LOCAL);
+      }
       FirebaseFirestore.instance.settings = const Settings(
         persistenceEnabled: true,
         cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
@@ -189,27 +195,12 @@ class _SessionGateState extends State<_SessionGate> {
     final message = await app.restoreFirebaseSession();
     final loadErrors = <String>[];
     if (app.currentUser != null) {
-      await store.loadForCurrentUser();
+      loadErrors.addAll(await SessionLoader.loadAll(app, store));
       final uid = app.currentUser?.firebaseUid;
       if (uid != null) {
         final pushError = await PushNotificationService.startForUser(uid);
         if (pushError != null) loadErrors.add(pushError);
       }
-      final settingsError = await app.loadSystemSettings();
-      if (settingsError != null) loadErrors.add(settingsError);
-      if (app.currentUser?.role == UserRole.admin) {
-        // The normal login flow loads the admin directory explicitly. Do the
-        // same after a browser/app refresh so approved users are not missing
-        // from the Users and Approvals screens after session restoration.
-        await app.loadUsersFromFirebase();
-        await app.loadActivityLogs();
-        app.startAdminUserSync();
-      } else if (app.currentUser?.role == UserRole.household) {
-        final directoryError = await app.loadProviderDirectoryFromFirebase();
-        if (directoryError != null) loadErrors.add(directoryError);
-      }
-      final feedbackError = await app.loadFeedbackFromFirebase();
-      if (feedbackError != null) loadErrors.add(feedbackError);
     }
     if (!mounted) return;
     setState(() {
@@ -230,8 +221,10 @@ class _SessionGateState extends State<_SessionGate> {
     if (_loading) {
       return const LoadingPage(message: 'Restoring your secure session...');
     }
-    final user = context.watch<AppProvider>().currentUser;
-    if (user == null) {
+    final app = context.watch<AppProvider>();
+    final user = app.currentUser;
+    // Stay on the login page until it has finished loading everything.
+    if (user == null || app.loginInProgress) {
       return LoginPage(initialMessage: _message);
     }
     if (user.role == UserRole.admin) return const AdminDashboard();

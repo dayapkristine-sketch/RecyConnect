@@ -201,6 +201,7 @@ class FirebaseService {
         (value) => value.name == profile['status'],
         orElse: () => AccountStatus.pending,
       ),
+      lastActive: _timestampDate(profile['lastActive']),
     );
   }
 
@@ -238,6 +239,7 @@ class FirebaseService {
         (value) => value.name == data['status'],
         orElse: () => AccountStatus.pending,
       ),
+      lastActive: _timestampDate(data['lastActive']),
     );
   }
 
@@ -351,34 +353,64 @@ class FirebaseService {
 
   static Future<List<Rating>> loadRatings() async {
     final snapshot = await db.collectionGroup('ratings').get();
-    return snapshot.docs.map((doc) {
-      final data = doc.data();
-      final targetUid = doc.reference.parent.parent?.id;
-      if (targetUid == null) {
-        throw FormatException('Rating ${doc.id} has an invalid document path.');
-      }
-      final fromUid = (data['fromUid'] as String?) ?? doc.id;
-      final toUid = (data['toUid'] as String?) ?? targetUid;
-      return Rating(
-        firebaseId: doc.id,
-        from: _feedbackUser(data, 'from', fromUid),
-        to: _feedbackUser(data, 'to', toUid),
-        stars: (data['stars'] as num?)?.toInt() ?? 0,
-        comment: (data['comment'] as String?) ?? '',
-        createdAt: _timestampDate(data['createdAt']) ?? DateTime.now(),
-      );
-    }).toList();
+    return snapshot.docs.map(_ratingFromDoc).toList();
   }
+
+  /// Live ratings so averages update without a manual refresh.
+  static Stream<List<Rating>> watchRatings() => db
+      .collectionGroup('ratings')
+      .snapshots()
+      .map((snapshot) => snapshot.docs.map(_ratingFromDoc).toList());
+
+  static Rating _ratingFromDoc(
+    QueryDocumentSnapshot<Map<String, dynamic>> doc,
+  ) {
+    final data = doc.data();
+    final targetUid = doc.reference.parent.parent?.id ?? '';
+    final fromUid = (data['fromUid'] as String?) ?? doc.id;
+    final toUid = (data['toUid'] as String?) ?? targetUid;
+    return Rating(
+      firebaseId: doc.id,
+      from: _feedbackUser(data, 'from', fromUid),
+      to: _feedbackUser(data, 'to', toUid),
+      stars: (data['stars'] as num?)?.toInt() ?? 0,
+      comment: (data['comment'] as String?) ?? '',
+      createdAt: _timestampDate(data['createdAt']) ?? DateTime.now(),
+    );
+  }
+
+  static Query<Map<String, dynamic>> _reportsQuery({
+    required String reporterUid,
+    required bool forAdmin,
+  }) => forAdmin
+      ? db.collection('reports')
+      : db.collection('reports').where('reporterUid', isEqualTo: reporterUid);
 
   static Future<List<UserReport>> loadReports({
     required String reporterUid,
     required bool forAdmin,
   }) async {
-    final query = forAdmin
-        ? db.collection('reports')
-        : db.collection('reports').where('reporterUid', isEqualTo: reporterUid);
-    final snapshot = await query.get();
-    final reports = snapshot.docs.map((doc) {
+    final snapshot = await _reportsQuery(
+      reporterUid: reporterUid,
+      forAdmin: forAdmin,
+    ).get();
+    return _reportsFromDocs(snapshot.docs);
+  }
+
+  /// Live reports so the admin list updates as soon as one is filed,
+  /// resolved, or removed together with a deleted account.
+  static Stream<List<UserReport>> watchReports({
+    required String reporterUid,
+    required bool forAdmin,
+  }) => _reportsQuery(
+    reporterUid: reporterUid,
+    forAdmin: forAdmin,
+  ).snapshots().map((snapshot) => _reportsFromDocs(snapshot.docs));
+
+  static List<UserReport> _reportsFromDocs(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+  ) {
+    final reports = docs.map((doc) {
       final data = doc.data();
       final statusName = data['status'] as String? ?? 'open';
       return UserReport(
@@ -407,6 +439,9 @@ class FirebaseService {
     return reports;
   }
 
+  /// FIX: the rules require names/usernames/roles to match the user
+  /// documents exactly, so read them from Firestore instead of trusting the
+  /// local AppUser objects (which can be stale or built from offer data).
   static Future<void> saveRating({
     required AppUser from,
     required AppUser to,
@@ -420,6 +455,21 @@ class FirebaseService {
         'A valid signed-in user and rating target are required.',
       );
     }
+    final snaps = await Future.wait([
+      db.collection('users').doc(fromUid).get(),
+      db.collection('users').doc(toUid).get(),
+    ]);
+    final me = snaps[0].data();
+    final target = snaps[1].data();
+    if (me == null || target == null) {
+      throw StateError('Could not load the account details for this rating.');
+    }
+    if (target['role'] != 'collector' && target['role'] != 'junkShop') {
+      throw StateError('Only collectors and junk shops can be rated.');
+    }
+    if (target['status'] != 'approved') {
+      throw StateError('This account is not active, so it cannot be rated.');
+    }
     await db
         .collection('users')
         .doc(toUid)
@@ -427,13 +477,13 @@ class FirebaseService {
         .doc(fromUid)
         .set({
           'fromUid': fromUid,
-          'fromName': from.fullName,
-          'fromUsername': from.username,
-          'fromRole': from.role.name,
+          'fromName': me['fullName'],
+          'fromUsername': me['username'],
+          'fromRole': me['role'],
           'toUid': toUid,
-          'toName': to.fullName,
-          'toUsername': to.username,
-          'toRole': to.role.name,
+          'toName': target['fullName'],
+          'toUsername': target['username'],
+          'toRole': target['role'],
           'stars': stars,
           'comment': comment,
           'createdAt': FieldValue.serverTimestamp(),
@@ -585,6 +635,7 @@ class FirebaseService {
       idBackDocument: _uploadedDocFromData(data, 'idBack'),
       permitDocument: _uploadedDocFromData(data, 'permit'),
       createdAt: _timestampDate(data['createdAt']),
+      lastActive: _timestampDate(data['lastActive']),
     );
   }
 
@@ -605,8 +656,44 @@ class FirebaseService {
     await db.collection('users').doc(uid).set(values, SetOptions(merge: true));
   }
 
-  static Future<void> deleteUserProfile(String uid) {
-    return db.collection('users').doc(uid).delete();
+  /// FIX: deletes the profile AND everything that points at it (reports by
+  /// or about the user, ratings given or received, the username entry), so
+  /// a deleted account no longer shows up in the admin reports list.
+  static Future<void> deleteUserProfile(String uid) async {
+    final userRef = db.collection('users').doc(uid);
+    final snaps = await Future.wait([
+      db.collection('reports').where('reporterUid', isEqualTo: uid).get(),
+      db.collection('reports').where('reportedUid', isEqualTo: uid).get(),
+      userRef.collection('ratings').get(),
+      db.collectionGroup('ratings').get(),
+    ]);
+    final refs = <String, DocumentReference<Map<String, dynamic>>>{};
+    for (final snapshot in snaps.take(3)) {
+      for (final doc in snapshot.docs) {
+        refs[doc.reference.path] = doc.reference;
+      }
+    }
+    for (final doc in snaps[3].docs) {
+      if (doc.data()['fromUid'] == uid) {
+        refs[doc.reference.path] = doc.reference;
+      }
+    }
+    final profile = await userRef.get();
+    final username = profile.data()?['username'] as String?;
+    if (username != null && username.isNotEmpty) {
+      final usernameRef = db.collection('usernames').doc(username);
+      refs[usernameRef.path] = usernameRef;
+    }
+    refs[userRef.path] = userRef;
+
+    final all = refs.values.toList();
+    for (var i = 0; i < all.length; i += 400) {
+      final batch = db.batch();
+      for (final ref in all.skip(i).take(400)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
   }
 
   static DateTime? _timestampDate(dynamic value) =>

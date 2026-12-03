@@ -47,7 +47,7 @@ const publicPost = {
   cancelReason: null,
   cancelledBy: null,
   completedAt: null,
-  createdAt: new Date(),
+  createdAt: serverTimestamp(),
 };
 
 const privateDetails = {
@@ -143,16 +143,59 @@ test("public schema-v2 posts cannot expose the household's real name", async () 
 });
 
 test("only the accepted provider gains access to exact pickup details", async () => {
-  const ownerDb = testEnv.authenticatedContext("household").firestore();
-  await assertSucceeds(
-    updateDoc(doc(ownerDb, "posts", "open-post"), {
-      status: "accepted",
-      acceptedOfferId: "offer-1",
-      acceptedProviderUid: "provider",
-    }),
+  const providerDb = testEnv.authenticatedContext("provider").firestore();
+  await setDoc(
+    doc(providerDb, "posts", "open-post", "offers", "offer-provider"),
+    {
+      postId: "open-post",
+      householdId: "household",
+      offererId: "provider",
+      offererRole: "collector",
+      price: 10,
+      createdAt: serverTimestamp(),
+      collectorUsername: "provider",
+      providerUid: "provider",
+      collectorName: "Provider",
+      collectorPhone: "000",
+      isJunkShop: false,
+      amount: 10,
+      unit: "total",
+      message: "",
+      status: "pending",
+      sentAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    },
   );
 
-  const providerDb = testEnv.authenticatedContext("provider").firestore();
+  const ownerDb = testEnv.authenticatedContext("household").firestore();
+  const batch = writeBatch(ownerDb);
+  batch.update(doc(ownerDb, "posts", "open-post"), {
+    status: "accepted",
+    acceptedOfferId: "offer-provider",
+    acceptedProviderUid: "provider",
+    collectorUsername: "provider",
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(
+    doc(ownerDb, "posts", "open-post", "offers", "offer-provider"),
+    { status: "accepted", updatedAt: serverTimestamp() },
+  );
+  batch.set(doc(ownerDb, "collections", "open-post"), {
+    postId: "open-post",
+    offerId: "offer-provider",
+    householdId: "household",
+    providerId: "provider",
+    status: "scheduled",
+    cancelReason: null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(batch.commit());
+
+  await assertSucceeds(
+    getDoc(doc(ownerDb, "collections", "open-post")),
+  );
+
   await assertSucceeds(
     getDoc(doc(providerDb, "posts", "open-post", "private", "details")),
   );
@@ -218,9 +261,23 @@ test("legacy posts stay hidden to providers until owner migration", async () => 
         "after-migration",
       ),
       {
+        postId: "legacy-post",
+        householdId: "household",
+        offererId: "provider",
+        offererRole: "collector",
+        price: 10,
+        createdAt: serverTimestamp(),
         providerUid: "provider",
-        status: "pending",
+        collectorUsername: "provider",
+        collectorName: "Provider",
+        collectorPhone: "000",
+        isJunkShop: false,
         amount: 10,
+        unit: "total",
+        message: "",
+        status: "pending",
+        sentAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       },
     ),
   );

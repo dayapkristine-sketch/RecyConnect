@@ -11,6 +11,8 @@ import '../../utils/location_helper.dart';
 import '../../widgets/header_background.dart';
 import '../../widgets/osm_map.dart';
 import '../../widgets/post_widgets.dart';
+import '../../widgets/refresh_widgets.dart';
+import '../../services/session_loader.dart';
 import '../../widgets/service_tile.dart';
 import '../../widgets/theme_toggle.dart';
 import '../auth/logout_loading_page.dart';
@@ -51,20 +53,29 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: IndexedStack(
-        index: _index,
+      body: Column(
         children: [
-          _HomeTab(
-            isJunkShop: widget.isJunkShop,
-            loc: _loc,
-            onNavigate: _go,
-            onRefreshLocation: _loadLocation,
+          const SyncErrorBanner(),
+          Expanded(
+            child: AppRefresh(
+              child: IndexedStack(
+                index: _index,
+                children: [
+                  _HomeTab(
+                    isJunkShop: widget.isJunkShop,
+                    loc: _loc,
+                    onNavigate: _go,
+                    onRefreshLocation: _loadLocation,
+                  ),
+                  _RequestsTab(loc: _loc, onRefreshLocation: _loadLocation),
+                  // Built only when opened so tiles are not fetched in the background.
+                  _index == 2 ? _MapTab(loc: _loc) : const SizedBox.shrink(),
+                  _JobsTab(loc: _loc),
+                  _ProfileTab(isJunkShop: widget.isJunkShop),
+                ],
+              ),
+            ),
           ),
-          _RequestsTab(loc: _loc, onRefreshLocation: _loadLocation),
-          // Built only when opened so tiles are not fetched in the background.
-          _index == 2 ? _MapTab(loc: _loc) : const SizedBox.shrink(),
-          _JobsTab(loc: _loc),
-          _ProfileTab(isJunkShop: widget.isJunkShop),
         ],
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
@@ -650,7 +661,12 @@ class _HomeTab extends StatelessWidget {
                     ),
                   ),
                   IconButton(
-                    onPressed: onRefreshLocation,
+                    tooltip: 'Refresh',
+                    // Refreshes your location AND all posts/offers/messages.
+                    onPressed: () {
+                      onRefreshLocation();
+                      SessionLoader.refresh(context);
+                    },
                     icon: const Icon(
                       Icons.refresh_rounded,
                       color: Colors.white,

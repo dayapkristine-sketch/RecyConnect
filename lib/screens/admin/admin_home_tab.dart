@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../widgets/refresh_widgets.dart';
+
 import '../../models/user_model.dart';
 import '../../providers/app_provider.dart';
 import '../../widgets/header_background.dart';
@@ -272,6 +274,7 @@ class AdminHomeTab extends StatelessWidget {
                       ],
                     ),
                   ),
+                  const RefreshButton(),
                   IconButton(
                     onPressed: () => onNavigate(2),
                     icon: Badge(
