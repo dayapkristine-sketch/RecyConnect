@@ -161,7 +161,7 @@ class AdminHomeTab extends StatelessWidget {
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   children: [
-                    _roleCard(app, UserRole.household, const Color(0xFF0F9D8F)),
+                    _roleCard(app, UserRole.household, const Color(0xFF1B7D4F)),
                     _roleCard(app, UserRole.collector, const Color(0xFF2563EB)),
                     _roleCard(app, UserRole.junkShop, const Color(0xFF455A64)),
                   ],

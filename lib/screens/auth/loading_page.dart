@@ -16,7 +16,7 @@ class LoadingPage extends StatelessWidget {
             'assets/images/green_envi.jpg',
             fit: BoxFit.cover,
             errorBuilder: (_, _, _) =>
-                Container(color: const Color(0xFF0A2F2C)),
+                Container(color: const Color(0xFF18392B)),
           ),
           Container(color: Colors.black.withValues(alpha: 0.58)),
           Center(
@@ -32,7 +32,7 @@ class LoadingPage extends StatelessWidget {
                   child: Icon(
                     icon ?? Icons.recycling_rounded,
                     size: 72,
-                    color: Color(0xFF5EEAD4),
+                    color: Color(0xFF6FCF97),
                   ),
                 ),
                 const SizedBox(height: 22),
@@ -57,7 +57,7 @@ class LoadingPage extends StatelessWidget {
                   height: 34,
                   child: CircularProgressIndicator(
                     strokeWidth: 3,
-                    color: Color(0xFF5EEAD4),
+                    color: Color(0xFF6FCF97),
                   ),
                 ),
                 const SizedBox(height: 14),

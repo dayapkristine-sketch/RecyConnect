@@ -148,7 +148,7 @@ class PublicProfilePage extends StatelessWidget {
                   height: 130,
                   decoration: const BoxDecoration(
                     gradient: LinearGradient(
-                      colors: [Color(0xFF0B6E65), Color(0xFF14B8A6)],
+                      colors: [Color(0xFF0F5132), Color(0xFF066839)],
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     ),

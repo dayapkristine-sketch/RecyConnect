@@ -220,222 +220,276 @@ class _LoginPageState extends State<LoginPage> {
     ).then((_) => controller.dispose());
   }
 
+  static const _green = Color(0xFF1B7D4F);
+  static const _deep = Color(0xFF0F5132);
+  static const _ink = Color(0xFF1C2B22);
+  static const _muted = Color(0xFF5B6B62);
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: AppBackground(
         assetPath: 'assets/images/green_envi.jpg',
         child: SafeArea(
-          child: Stack(
-            children: [
-              Center(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(24),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 440),
-                    child: Column(
-                      children: [
-                        const Icon(
-                          Icons.recycling_rounded,
-                          size: 76,
-                          color: Color(0xFF5EEAD4),
-                        ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'RecyConnect',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 34,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.5,
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Column(
+                  children: [
+                    // ----- logo + name
+                    Container(
+                      width: 84,
+                      height: 84,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.25),
+                            blurRadius: 18,
+                            offset: const Offset(0, 6),
                           ),
-                        ),
-                        const SizedBox(height: 7),
-                        const Text(
-                          'Connecting communities for a greener tomorrow',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: Colors.white70),
-                        ),
-                        const SizedBox(height: 30),
-                        Container(
-                          padding: const EdgeInsets.all(24),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.32),
-                            borderRadius: BorderRadius.circular(24),
-                            border: Border.all(color: Colors.white38),
+                        ],
+                      ),
+                      child: const Icon(
+                        Icons.recycling_rounded,
+                        size: 50,
+                        color: _green,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'RecyConnect',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 32,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.3,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Connecting communities for a greener tomorrow',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white70, fontSize: 14),
+                    ),
+                    const SizedBox(height: 26),
+                    // ----- login card
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(22, 26, 22, 18),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(28),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.28),
+                            blurRadius: 30,
+                            offset: const Offset(0, 12),
                           ),
-                          child: Form(
-                            key: _formKey,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                const Text(
-                                  'Welcome back!',
-                                  textAlign: TextAlign.center,
+                        ],
+                      ),
+                      child: Form(
+                        key: _formKey,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const Text(
+                              'Welcome back!',
+                              style: TextStyle(
+                                color: _ink,
+                                fontSize: 24,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            const Text(
+                              'Log in to continue to your account.',
+                              style: TextStyle(color: _muted, fontSize: 14),
+                            ),
+                            const SizedBox(height: 22),
+                            _field(
+                              controller: _username,
+                              label: 'Email address',
+                              icon: Icons.email_outlined,
+                              validator: (v) => v == null || !v.contains('@')
+                                  ? 'Enter the email address used to register'
+                                  : null,
+                              keyboard: TextInputType.emailAddress,
+                            ),
+                            const SizedBox(height: 14),
+                            _field(
+                              controller: _password,
+                              label: 'Password',
+                              icon: Icons.lock_outline,
+                              obscure: _hidePassword,
+                              suffix: IconButton(
+                                onPressed: () => setState(
+                                  () => _hidePassword = !_hidePassword,
+                                ),
+                                icon: Icon(
+                                  _hidePassword
+                                      ? Icons.visibility_off_outlined
+                                      : Icons.visibility_outlined,
+                                  color: _muted,
+                                ),
+                              ),
+                              validator: (v) => v == null || v.isEmpty
+                                  ? 'Enter your password'
+                                  : null,
+                            ),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton(
+                                onPressed: _forgotPassword,
+                                style: TextButton.styleFrom(
+                                  foregroundColor: _green,
+                                ),
+                                child: const Text(
+                                  'Forgot password?',
+                                  style: TextStyle(fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            SizedBox(
+                              height: 52,
+                              child: FilledButton(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: _green,
+                                  foregroundColor: Colors.white,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                                onPressed: _login,
+                                child: const Text(
+                                  'Log in',
                                   style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 25,
-                                    fontWeight: FontWeight.bold,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
-                                const SizedBox(height: 6),
-                                const Text(
-                                  'Log in to continue to your account.',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(color: Colors.white70),
-                                ),
-                                const SizedBox(height: 24),
-                                _field(
-                                  controller: _username,
-                                  label: 'Email address',
-                                  icon: Icons.email_outlined,
-                                  validator: (v) =>
-                                      v == null || !v.contains('@')
-                                      ? 'Enter the email address used to register'
-                                      : null,
-                                  keyboard: TextInputType.emailAddress,
-                                ),
-                                const SizedBox(height: 16),
-                                _field(
-                                  controller: _password,
-                                  label: 'Password',
-                                  icon: Icons.lock_outline,
-                                  obscure: _hidePassword,
-                                  suffix: IconButton(
-                                    onPressed: () => setState(
-                                      () => _hidePassword = !_hidePassword,
-                                    ),
-                                    icon: Icon(
-                                      _hidePassword
-                                          ? Icons.visibility_off
-                                          : Icons.visibility,
-                                      color: Colors.white70,
-                                    ),
-                                  ),
-                                  validator: (v) => v == null || v.isEmpty
-                                      ? 'Enter your password'
-                                      : null,
-                                ),
-                                const SizedBox(height: 24),
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: TextButton(
-                                    onPressed: _forgotPassword,
-                                    child: const Text('Forgot password?'),
+                              ),
+                            ),
+                            if (_showVerificationNotice) ...[
+                              const SizedBox(height: 14),
+                              Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFFF4E5),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: const Color(0xFFF5A623),
                                   ),
                                 ),
-                                SizedBox(
-                                  height: 52,
-                                  child: FilledButton(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: const Color(0xFF5EEAD4),
-                                      foregroundColor: const Color(0xFF0A2F2C),
+                                child: Column(
+                                  children: [
+                                    const Text(
+                                      'Email not yet verified. Check your Gmail '
+                                      'inbox, then try again.',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(color: _ink),
                                     ),
-                                    onPressed: _login,
-                                    child: const Text(
-                                      'LOG IN',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        letterSpacing: 1,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                if (_showVerificationNotice) ...[
-                                  const SizedBox(height: 14),
-                                  Container(
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(
-                                      color: Colors.orange.withValues(
-                                        alpha: 0.18,
-                                      ),
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(
-                                        color: Colors.orangeAccent,
-                                      ),
-                                    ),
-                                    child: Column(
+                                    const SizedBox(height: 4),
+                                    Wrap(
+                                      alignment: WrapAlignment.center,
                                       children: [
-                                        const Text(
-                                          'Email not yet verified. Check your Gmail inbox, then try again.',
-                                          textAlign: TextAlign.center,
-                                          style: TextStyle(color: Colors.white),
+                                        TextButton(
+                                          onPressed: _resendVerification,
+                                          style: TextButton.styleFrom(
+                                            foregroundColor: _deep,
+                                          ),
+                                          child: const Text('Resend email'),
                                         ),
-                                        const SizedBox(height: 4),
-                                        Wrap(
-                                          alignment: WrapAlignment.center,
-                                          children: [
-                                            TextButton(
-                                              onPressed: _resendVerification,
-                                              child: const Text('Resend email'),
-                                            ),
-                                            TextButton(
-                                              onPressed: _checkingVerification
-                                                  ? null
-                                                  : _checkVerification,
-                                              child: Text(
-                                                _checkingVerification
-                                                    ? 'Checking...'
-                                                    : 'I verified it',
-                                              ),
-                                            ),
-                                          ],
+                                        TextButton(
+                                          onPressed: _checkingVerification
+                                              ? null
+                                              : _checkVerification,
+                                          style: TextButton.styleFrom(
+                                            foregroundColor: _deep,
+                                          ),
+                                          child: Text(
+                                            _checkingVerification
+                                                ? 'Checking...'
+                                                : 'I verified it',
+                                          ),
                                         ),
                                       ],
                                     ),
-                                  ),
-                                ],
-                                const SizedBox(height: 16),
-                                Wrap(
-                                  alignment: WrapAlignment.center,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    const Text(
-                                      "Don't have an account?",
-                                      style: TextStyle(color: Colors.white70),
-                                    ),
-                                    TextButton(
-                                      onPressed: () => Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => const RegisterPage(),
-                                        ),
-                                      ),
-                                      child: const Text(
-                                        'Create Account',
-                                        style: TextStyle(
-                                          color: Color(0xFF5EEAD4),
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                    ),
                                   ],
                                 ),
+                              ),
+                            ],
+                            const SizedBox(height: 18),
+                            const Row(
+                              children: [
+                                Expanded(child: Divider(color: Color(0xFFDDE5DF))),
+                                Padding(
+                                  padding: EdgeInsets.symmetric(horizontal: 10),
+                                  child: Text(
+                                    'New to RecyConnect?',
+                                    style: TextStyle(
+                                      color: _muted,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                                Expanded(child: Divider(color: Color(0xFFDDE5DF))),
                               ],
                             ),
-                          ),
+                            const SizedBox(height: 12),
+                            SizedBox(
+                              height: 50,
+                              child: OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: _green,
+                                  side: const BorderSide(
+                                    color: _green,
+                                    width: 1.3,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                                onPressed: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => const RegisterPage(),
+                                  ),
+                                ),
+                                child: const Text(
+                                  'Create an account',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 20),
-                        const Text(
-                          'RECYCLE  •  RECONNECT  •  REBUILD',
-                          style: TextStyle(
-                            color: Colors.white70,
-                            fontSize: 10,
-                            letterSpacing: 2,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          kAppBuildLabel,
-                          style: TextStyle(color: Colors.white54, fontSize: 10),
-                        ),
-                        const SizedBox(height: 14),
-                      ],
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 22),
+                    const Text(
+                      'RECYCLE  •  RECONNECT  •  REBUILD',
+                      style: TextStyle(
+                        color: Colors.white70,
+                        fontSize: 10,
+                        letterSpacing: 2,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      kAppBuildLabel,
+                      style: TextStyle(color: Colors.white54, fontSize: 10),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -451,27 +505,36 @@ class _LoginPageState extends State<LoginPage> {
     Widget? suffix,
     TextInputType? keyboard,
   }) {
+    OutlineInputBorder border(Color c, [double w = 1]) => OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: BorderSide(color: c, width: w),
+    );
     return TextFormField(
       controller: controller,
       obscureText: obscure,
       keyboardType: keyboard,
       validator: validator,
-      style: const TextStyle(color: Colors.white),
+      style: const TextStyle(color: _ink, fontSize: 15),
+      cursorColor: _green,
       decoration: InputDecoration(
         labelText: label,
-        labelStyle: const TextStyle(color: Colors.white70),
-        prefixIcon: Icon(icon, color: const Color(0xFF5EEAD4)),
+        labelStyle: const TextStyle(color: _muted),
+        floatingLabelStyle: const TextStyle(
+          color: _green,
+          fontWeight: FontWeight.w600,
+        ),
+        prefixIcon: Icon(icon, color: _green),
         suffixIcon: suffix,
         filled: true,
-        fillColor: Colors.white.withValues(alpha: 0.20),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(13)),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(13),
-          borderSide: const BorderSide(color: Colors.white30),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(13),
-          borderSide: const BorderSide(color: Color(0xFF5EEAD4), width: 1.5),
+        fillColor: const Color(0xFFF3F6F4),
+        border: border(const Color(0xFFDDE5DF)),
+        enabledBorder: border(const Color(0xFFDDE5DF)),
+        focusedBorder: border(_green, 1.6),
+        errorBorder: border(Colors.red.shade400),
+        focusedErrorBorder: border(Colors.red.shade400, 1.6),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 16,
         ),
       ),
     );

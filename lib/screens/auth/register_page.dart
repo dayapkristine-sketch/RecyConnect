@@ -135,8 +135,8 @@ class _RegisterPageState extends State<RegisterPage> {
             : 'Attach valid ID (front + back)',
       ),
       style: OutlinedButton.styleFrom(
-        foregroundColor: const Color(0xFF5EEAD4),
-        side: const BorderSide(color: Color(0xFF5EEAD4)),
+        foregroundColor: const Color(0xFF6FCF97),
+        side: const BorderSide(color: Color(0xFF6FCF97)),
         padding: const EdgeInsets.symmetric(vertical: 14),
       ),
     );
@@ -151,8 +151,8 @@ class _RegisterPageState extends State<RegisterPage> {
         overflow: TextOverflow.ellipsis,
       ),
       style: OutlinedButton.styleFrom(
-        foregroundColor: const Color(0xFF5EEAD4),
-        side: const BorderSide(color: Color(0xFF5EEAD4)),
+        foregroundColor: const Color(0xFF6FCF97),
+        side: const BorderSide(color: Color(0xFF6FCF97)),
         padding: const EdgeInsets.symmetric(vertical: 14),
       ),
     );
@@ -449,7 +449,7 @@ class _RegisterPageState extends State<RegisterPage> {
                             CheckboxListTile(
                               contentPadding: EdgeInsets.zero,
                               value: _accepted,
-                              activeColor: const Color(0xFF5EEAD4),
+                              activeColor: const Color(0xFF6FCF97),
                               checkColor: Colors.black,
                               title: const Text(
                                 'I confirm that the information I provided is correct.',
@@ -465,7 +465,7 @@ class _RegisterPageState extends State<RegisterPage> {
                             CheckboxListTile(
                               contentPadding: EdgeInsets.zero,
                               value: _privacyAccepted,
-                              activeColor: const Color(0xFF5EEAD4),
+                              activeColor: const Color(0xFF6FCF97),
                               checkColor: Colors.black,
                               title: const Text(
                                 'I have read and agree to the Privacy Notice, '
@@ -480,7 +480,7 @@ class _RegisterPageState extends State<RegisterPage> {
                                 child: TextButton(
                                   style: TextButton.styleFrom(
                                     padding: EdgeInsets.zero,
-                                    foregroundColor: const Color(0xFF5EEAD4),
+                                    foregroundColor: const Color(0xFF6FCF97),
                                   ),
                                   onPressed: () => showPrivacyNotice(context),
                                   child: const Text('Read the Privacy Notice'),
@@ -497,8 +497,8 @@ class _RegisterPageState extends State<RegisterPage> {
                               child: FilledButton(
                                 onPressed: _submit,
                                 style: FilledButton.styleFrom(
-                                  backgroundColor: const Color(0xFF5EEAD4),
-                                  foregroundColor: const Color(0xFF0A2F2C),
+                                  backgroundColor: const Color(0xFF6FCF97),
+                                  foregroundColor: const Color(0xFF18392B),
                                 ),
                                 child: const Text(
                                   'SUBMIT REGISTRATION',
@@ -526,7 +526,7 @@ class _RegisterPageState extends State<RegisterPage> {
   InputDecoration _decoration(String label, IconData icon) => InputDecoration(
     labelText: label,
     labelStyle: const TextStyle(color: Colors.white70),
-    prefixIcon: Icon(icon, color: const Color(0xFF5EEAD4)),
+    prefixIcon: Icon(icon, color: const Color(0xFF6FCF97)),
     filled: true,
     fillColor: Colors.white.withValues(alpha: 0.20),
     border: OutlineInputBorder(borderRadius: BorderRadius.circular(13)),

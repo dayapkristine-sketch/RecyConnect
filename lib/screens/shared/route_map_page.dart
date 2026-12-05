@@ -53,7 +53,7 @@ class _RouteResult {
 class _RouteMapPageState extends State<RouteMapPage> {
   static const _distance = Distance();
 
-  final MapController _mapController = MapController();
+  MapController _mapController = MapController();
   StreamSubscription<Position>? _positionSub;
 
   late LatLng _from = widget.from;
@@ -318,6 +318,18 @@ class _RouteMapPageState extends State<RouteMapPage> {
     );
   }
 
+  /// Rebuilds the map with a fresh controller. A MapController must never
+  /// be shared by two FlutterMap widgets, or Flutter throws an assertion.
+  void _retryMap() {
+    final old = _mapController;
+    setState(() {
+      _tileError = false;
+      _mapController = MapController();
+      _mapVersion++;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -410,10 +422,7 @@ class _RouteMapPageState extends State<RouteMapPage> {
               left: 12,
               right: 12,
               child: MapErrorBanner(
-                onRetry: () => setState(() {
-                  _tileError = false;
-                  _mapVersion++;
-                }),
+                onRetry: _retryMap,
               ),
             ),
           Positioned(

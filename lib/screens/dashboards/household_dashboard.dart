@@ -132,7 +132,7 @@ class _HomeTab extends StatelessWidget {
   final ValueChanged<int> onNavigate;
 
   static const _cardColors = [
-    Color(0xFF0F9D8F),
+    Color(0xFF1B7D4F),
     Color(0xFF2563EB),
     Color(0xFF455A64),
     Color(0xFF6A4C93),
@@ -782,7 +782,7 @@ class _DropOffMap extends StatelessWidget {
           providers.isEmpty
               ? 'No drop-off points pinned yet. Collectors and junk shops can '
                     'add theirs in Edit profile.'
-              : 'Teal pins are collectors, orange pins are junk shops. Tap a '
+              : 'Green pins are collectors, orange pins are junk shops. Tap a '
                     'pin to see ratings and get directions.',
           style: TextStyle(fontSize: 12, color: AppTheme.muted(context)),
         ),

@@ -191,7 +191,7 @@ class _AdminActivityTabState extends State<AdminActivityTab> {
       case LogType.deletion:
         return (Icons.delete_outline, Colors.red);
       case LogType.login:
-        return (Icons.login, Colors.teal);
+        return (Icons.login, const Color(0xFF1B7D4F));
       case LogType.failedLogin:
         return (Icons.warning_amber_rounded, Colors.orange);
       case LogType.settings:

@@ -14,7 +14,7 @@ class HeaderBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Light status-bar icons so the clock/battery stay visible on teal.
+    // Light status-bar icons so the clock/battery stay visible on dark green.
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
       child: ClipRRect(
@@ -25,7 +25,7 @@ class HeaderBackground extends StatelessWidget {
               child: Container(
                 decoration: const BoxDecoration(
                   gradient: LinearGradient(
-                    colors: [Color(0xFF0B6E65), Color(0xFF0F9D8F), Color(0xFF14B8A6)],
+                    colors: [Color(0xFF0F5132), Color(0xFF066839), Color(0xFF1B7D4F)],
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                   ),

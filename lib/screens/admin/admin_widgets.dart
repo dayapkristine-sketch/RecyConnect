@@ -6,9 +6,9 @@ import '../../models/user_model.dart';
 import '../../services/media_service.dart';
 
 class AdminColors {
-  static const deep = Color(0xFF0B6E65);
-  static const mid = Color(0xFF0F9D8F);
-  static const mint = Color(0xFFE0F4F2);
+  static const deep = Color(0xFF0F5132);
+  static const mid = Color(0xFF1B7D4F);
+  static const mint = Color(0xFFE3F1E8);
 }
 
 IconData roleIcon(UserRole role) {

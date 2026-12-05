@@ -4,7 +4,7 @@
 
 Built with **Flutter** and **Firebase**. It runs on Android (APK), iOS and the web.
 
-> Current version: **1.2.0** (build label `Build 1.2.0 • Dec 5, 2026`, shown on the login screen)
+> Current version: **1.2.2** (build label `Build 1.2.2 • Dec 5, 2026`, shown on the login screen)
 
 ---
 
@@ -24,7 +24,7 @@ Built with **Flutter** and **Firebase**. It runs on Android (APK), iOS and the w
 12. [Building and deploying](#building-and-deploying)
 13. [Free (Spark) vs Blaze plan](#free-spark-vs-blaze-plan)
 14. [Troubleshooting](#troubleshooting)
-15. [What's new in 1.2.0](#whats-new-in-120)
+15. [What's new in 1.2.2](#whats-new-in-122)
 
 ---
 
@@ -157,7 +157,8 @@ Approved accounts get a **blue verified check** next to their username.
 
 ## UI and UX
 
-- **Teal theme** (`#0F9D8F`) with white cards on a light gray background, plus **dark mode**.
+- **Dark green theme** (`#1B7D4F`, header gradient `#0F5132` → `#066839` → `#1B7D4F`) with white cards on a light gray background, plus **dark mode**.
+- **Login screen** with a clean white card, dark green buttons and a clear "Forgot password?" link.
 - **Facebook-style Menu tab:** a profile card at the top ("See your profile"), shortcut tiles, and then:
   - Edit profile
   - Reviews & Reports
@@ -212,7 +213,7 @@ External: OpenStreetMap tiles, OSRM routing
 | Database | `cloud_firestore` (with offline persistence and auto-reconnect) |
 | Files | `firebase_storage`, with a fallback to the Firestore `media` collection |
 | Image compression | `image` (photos resized to at most 1280 px, JPEG quality 70) |
-| Maps | `flutter_map`, `latlong2`, `flutter_map_cache` |
+| Maps | `flutter_map` **8.3.2** (pinned; 8.4.0 crashed the maps), `latlong2`, `flutter_map_cache` |
 | Routing | OSRM public API (`http`) |
 | Location | `geolocator` |
 | Pickers | `image_picker`, `file_picker` |
@@ -282,7 +283,7 @@ lib/
 │   ├── shared/                Menu, profiles, offers, chats, maps, settings
 │   └── admin/                 Admin home, approvals, users, reports, security
 ├── widgets/                   Maps, ratings, profile badges, banners, headers
-├── theme/app_theme.dart       Teal light and dark themes
+├── theme/app_theme.dart       Dark green light and dark themes
 └── utils/                     Barangays, location helpers, build label
 firestore.rules                Server-side security rules
 functions/src/index.ts         Cloud Functions (Blaze plan)
@@ -362,6 +363,14 @@ Update `kAppBuildLabel` in `lib/utils/app_info.dart` before each release, so tes
 
 ---
 
+## What's new in 1.2.2
+
+- Fixed maps showing a red or grey screen: `flutter_map` pinned to 8.3.2 and a simple OpenStreetMap credit label
+- Fixed the blank Menu tab: shortcut tiles no longer use a nested grid, and a "Loading your profile" screen with Reload and Log out replaces the empty page
+- Release builds now show a readable error message instead of a blank screen
+- New dark green colors across the app
+- Redesigned login screen
+
 ## What's new in 1.2.0
 
 - Location privacy: only the barangay is shown before an offer is accepted
@@ -369,7 +378,7 @@ Update `kAppBuildLabel` in `lib/utils/app_info.dart` before each release, so tes
 - Drop-off map so households can deliver materials themselves
 - Ratings only after a completed pickup, in both directions
 - Fixed wording on the Reviews page for collectors and junk shops
-- Teal theme, Facebook-style Menu, verified badges and public profiles
+- Facebook-style Menu, verified badges and public profiles
 - Location-required banner
 - Automatic verification checks, "Ready to approve" and Approve all ready
 - Photos and documents work on the free plan (Firestore fallback with compression)

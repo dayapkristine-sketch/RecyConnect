@@ -17,7 +17,7 @@ class AppBackground extends StatelessWidget {
           errorBuilder: (_, _, _) => Container(
             decoration: const BoxDecoration(
               gradient: LinearGradient(
-                colors: [Color(0xFF0A2F2C), Color(0xFF0F5C55)],
+                colors: [Color(0xFF18392B), Color(0xFF0F5132)],
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
               ),
@@ -27,7 +27,7 @@ class AppBackground extends StatelessWidget {
         Container(
           color: dark
               ? Colors.black.withValues(alpha: 0.42)
-              : const Color(0xFF0A2F2C).withValues(alpha: 0.45),
+              : const Color(0xFF18392B).withValues(alpha: 0.45),
         ),
         child,
       ],

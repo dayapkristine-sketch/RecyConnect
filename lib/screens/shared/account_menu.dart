@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../models/user_model.dart';
 import '../../providers/app_provider.dart';
+import '../../services/session_loader.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/app_info.dart';
 import '../../widgets/profile_widgets.dart';
@@ -26,7 +27,9 @@ class AccountMenuTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = context.watch<AppProvider>();
     final me = app.currentUser;
-    if (me == null) return const SizedBox.shrink();
+    // The profile can still be loading (slow connection on phones).
+    // Never show a blank page: offer reload and log out.
+    if (me == null) return const _MenuLoading();
     final isProvider =
         me.role == UserRole.collector || me.role == UserRole.junkShop;
 
@@ -145,17 +148,11 @@ class AccountMenuTab extends StatelessWidget {
         // ----- shortcut tiles
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 2.3,
+          child: _ShortcutGrid(
             children: [
               _Shortcut(
                 icon: Icons.manage_accounts_outlined,
-                color: const Color(0xFF0F9D8F),
+                color: const Color(0xFF1B7D4F),
                 label: 'Edit profile',
                 onTap: () => open(const EditProfilePage()),
               ),
@@ -264,6 +261,89 @@ Future<void> confirmLogout(BuildContext context) async {
   );
 }
 
+class _MenuLoading extends StatefulWidget {
+  const _MenuLoading();
+
+  @override
+  State<_MenuLoading> createState() => _MenuLoadingState();
+}
+
+class _MenuLoadingState extends State<_MenuLoading> {
+  bool _busy = false;
+
+  Future<void> _reload() async {
+    setState(() => _busy = true);
+    await SessionLoader.refresh(context);
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 80, 24, 120),
+      children: [
+        const Icon(Icons.person_search_outlined, size: 56),
+        const SizedBox(height: 12),
+        const Text(
+          'Loading your profile…',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'If this takes long, check your internet connection and tap Reload.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: AppTheme.muted(context)),
+        ),
+        const SizedBox(height: 20),
+        if (_busy)
+          const Center(child: CircularProgressIndicator())
+        else
+          FilledButton.icon(
+            onPressed: _reload,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Reload'),
+          ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: () => confirmLogout(context),
+          icon: const Icon(Icons.logout),
+          label: const Text('Log out'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Two shortcut tiles per row. Plain rows instead of a GridView inside the
+/// ListView, so the layout can never fail on small phones.
+class _ShortcutGrid extends StatelessWidget {
+  const _ShortcutGrid({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = <Widget>[];
+    for (var i = 0; i < children.length; i += 2) {
+      if (rows.isNotEmpty) rows.add(const SizedBox(height: 10));
+      rows.add(
+        Row(
+          children: [
+            Expanded(child: children[i]),
+            const SizedBox(width: 10),
+            Expanded(
+              child: i + 1 < children.length
+                  ? children[i + 1]
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+      );
+    }
+    return Column(children: rows);
+  }
+}
+
 class _Shortcut extends StatelessWidget {
   const _Shortcut({
     required this.icon,
@@ -285,7 +365,7 @@ class _Shortcut extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
           child: Row(
             children: [
               Icon(icon, color: color, size: 26),

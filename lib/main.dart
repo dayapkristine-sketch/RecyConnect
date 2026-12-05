@@ -23,6 +23,26 @@ import 'widgets/osm_map.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // In release builds Flutter shows a blank (white/grey) box when a widget
+  // fails to build. Show a readable message instead so problems on phones
+  // can be reported.
+  if (kReleaseMode) {
+    ErrorWidget.builder = (details) => Material(
+      color: Colors.transparent,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            'Something went wrong on this screen.\n'
+            'Pull down to refresh, or take a screenshot and report it.\n\n'
+            '${details.exceptionAsString()}',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.redAccent, fontSize: 13),
+          ),
+        ),
+      ),
+    );
+  }
   runApp(const StartupApp());
 }
 

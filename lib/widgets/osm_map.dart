@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http_cache_file_store/http_cache_file_store.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 dynamic _mapTileStore;
 String? _offlineTileDir;
@@ -46,9 +47,44 @@ TileLayer osmTileLayer({VoidCallback? onTileError}) => TileLayer(
 );
 
 /// Attribution is required by OpenStreetMap's license.
-Widget osmAttribution() => ExpandableAttributionLayer(
-  expandedBuilder: (_) => const Text('© OpenStreetMap contributors'),
-);
+///
+/// A plain widget instead of flutter_map's attribution layers: the new
+/// ExpandableAttributionLayer (flutter_map 8.4.0) caused a red-screen
+/// assertion ("check that it really is our descendant").
+Widget osmAttribution() => const _OsmAttribution();
+
+class _OsmAttribution extends StatelessWidget {
+  const _OsmAttribution();
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.bottomRight,
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: GestureDetector(
+          onTap: () => launchUrl(
+            Uri.parse('https://www.openstreetmap.org/copyright'),
+            mode: LaunchMode.externalApplication,
+          ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.85),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              child: Text(
+                '© OpenStreetMap contributors',
+                style: TextStyle(fontSize: 11, color: Colors.black87),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 Widget pinIcon({Color color = Colors.red, double size = 44}) =>
     Icon(Icons.location_on, color: color, size: size);

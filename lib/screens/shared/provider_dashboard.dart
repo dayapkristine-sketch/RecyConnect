@@ -946,9 +946,21 @@ class _MapTab extends StatefulWidget {
 }
 
 class _MapTabState extends State<_MapTab> {
-  final MapController _controller = MapController();
+  MapController _controller = MapController();
   bool _tileError = false;
   int _mapVersion = 0;
+
+  /// Rebuilds the map with a fresh controller. A MapController must never
+  /// be shared by two FlutterMap widgets, or Flutter throws an assertion.
+  void _retryMap() {
+    final old = _controller;
+    setState(() {
+      _tileError = false;
+      _controller = MapController();
+      _mapVersion++;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+  }
 
   @override
   void dispose() {
@@ -1062,12 +1074,7 @@ class _MapTabState extends State<_MapTab> {
                   top: 12,
                   left: 12,
                   right: 12,
-                  child: MapErrorBanner(
-                    onRetry: () => setState(() {
-                      _tileError = false;
-                      _mapVersion++;
-                    }),
-                  ),
+                  child: MapErrorBanner(onRetry: _retryMap),
                 ),
               Positioned(
                 right: 16,
