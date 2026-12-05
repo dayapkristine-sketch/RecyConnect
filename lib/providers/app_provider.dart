@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 import 'dart:typed_data';
 
+import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/activity_log.dart';
@@ -13,6 +14,7 @@ import '../models/feedback_model.dart';
 import '../models/recyclable_post.dart';
 import '../models/user_model.dart';
 import '../services/firebase_service.dart';
+import '../utils/barangays.dart';
 
 class AppProvider extends ChangeNotifier {
   bool isDarkMode = true;
@@ -46,10 +48,12 @@ class AppProvider extends ChangeNotifier {
     'Plastic',
     'Metal',
     'Glass',
-    'Paper',
-    'Cardboard',
     'Appliances',
   ];
+
+  /// No longer accepted by collectors in the area, so they are removed even
+  /// if older saved settings still list them.
+  static const _removedMaterials = {'paper', 'cardboard'};
   final List<String> measurementUnits = [...kMeasurementUnits];
   final List<String> cancellationReasons = [
     'Household not available',
@@ -61,6 +65,25 @@ class AppProvider extends ChangeNotifier {
   void _log(LogType type, String message) {
     logs.insert(0, ActivityLog(type: type, message: message));
     unawaited(FirebaseService.saveActivityLog(type: type, message: message));
+  }
+
+  /// Security events for the admin activity log (PIT items 11 and 12).
+  void recordSecurityEvent(String what) {
+    final u = currentUser;
+    if (u == null) return;
+    _log(LogType.settings, '${u.fullName} (@${u.username}) $what');
+  }
+
+  /// Logged after a successful sign-in when wrong passwords were tried
+  /// first, so the admin can spot password-guessing.
+  void recordFailedLoginsBefore(int attempts) {
+    final u = currentUser;
+    if (u == null || attempts <= 0) return;
+    _log(
+      LogType.failedLogin,
+      '$attempts failed login attempt${attempts == 1 ? '' : 's'} before '
+      '${u.fullName} (@${u.username}) signed in',
+    );
   }
 
   Future<String?> loadActivityLogs() async {
@@ -211,31 +234,49 @@ class AppProvider extends ChangeNotifier {
         ..clear()
         ..addAll(loaded);
       notifyListeners();
+      if (!_publicProfilesBackfilled && loaded.isNotEmpty) {
+        // Accounts made before public profiles existed get one now, so they
+        // show up in the directory and on profile pages.
+        _publicProfilesBackfilled = true;
+        unawaited(
+          FirebaseService.syncPublicProfiles(loaded).catchError(
+            (Object e) => debugPrint('Public profile backfill failed: $e'),
+          ),
+        );
+      }
       return null;
     } catch (error) {
       return 'Could not load users from Firebase: $error';
     }
   }
 
+  /// Loads the public profiles (username, photo, role, verified, ratings,
+  /// drop-off pin) of verified households, collectors and junk shops. Other
+  /// users' personal details are never downloaded.
   Future<String?> loadProviderDirectoryFromFirebase() async {
+    final me = currentUser;
+    if (me != null) unawaited(FirebaseService.syncPublicProfile(me));
     try {
-      final loaded = await FirebaseService.loadApprovedProviders();
-      final nonProviders = users
-          .where(
-            (user) =>
-                user.role != UserRole.collector &&
-                user.role != UserRole.junkShop,
-          )
-          .toList();
+      final loaded = await FirebaseService.loadPublicProfiles();
       users
         ..clear()
-        ..addAll(nonProviders)
-        ..addAll(loaded);
+        ..addAll(
+          loaded.where((u) => u.firebaseUid != me?.firebaseUid),
+        );
       notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not load approved providers from Firebase: $error';
+      return 'Could not load the collector and junk shop directory: $error';
     }
+  }
+
+  /// Public profile of another member, if it is loaded.
+  AppUser? userByUid(String? uid) {
+    if (uid == null) return null;
+    for (final user in users) {
+      if (user.firebaseUid == uid) return user;
+    }
+    return null;
   }
 
   Future<String?> loadSystemSettings() async {
@@ -261,7 +302,11 @@ class AppProvider extends ChangeNotifier {
   void _applySystemSettings(Map<String, List<String>> settings) {
     materialCategories
       ..clear()
-      ..addAll(settings['materialCategories']!);
+      ..addAll(
+        settings['materialCategories']!.where(
+          (m) => !_removedMaterials.contains(m.trim().toLowerCase()),
+        ),
+      );
     measurementUnits
       ..clear()
       ..addAll(settings['measurementUnits']!);
@@ -323,6 +368,9 @@ class AppProvider extends ChangeNotifier {
         );
   }
 
+  int _adminSyncRetries = 0;
+  bool _publicProfilesBackfilled = false;
+
   void startAdminUserSync() {
     _adminUsersSubscription?.cancel();
     _adminUsersSubscription = FirebaseService.watchUsersForAdmin().listen(
@@ -330,6 +378,7 @@ class AppProvider extends ChangeNotifier {
         // Firestore is the source of truth: an account deleted on another
         // device disappears here too. Only local-only demo users (no Firebase
         // uid) are kept.
+        _adminSyncRetries = 0;
         final loadedNames = loaded.map((user) => user.username).toSet();
         final localOnly = users
             .where(
@@ -346,6 +395,18 @@ class AppProvider extends ChangeNotifier {
       },
       onError: (Object error) {
         debugPrint('Admin user sync failed: $error');
+        // Reconnect instead of leaving the admin with an empty list.
+        if (_adminSyncRetries < 6 && FirebaseService.auth.currentUser != null) {
+          _adminSyncRetries++;
+          Future<void>.delayed(
+            Duration(seconds: 3 * _adminSyncRetries),
+            () async {
+              if (currentUser?.role != UserRole.admin) return;
+              await loadUsersFromFirebase();
+              startAdminUserSync();
+            },
+          );
+        }
       },
     );
   }
@@ -453,7 +514,8 @@ class AppProvider extends ChangeNotifier {
     return verified;
   }
 
-  List<AppUser> get inactiveUsers => users.where((u) => u.isInactive).toList();
+  List<AppUser> get inactiveUsers =>
+      memberUsers.where((u) => u.isInactive).toList();
 
   // ---------------- Admin actions ----------------
 
@@ -539,6 +601,106 @@ class AppProvider extends ChangeNotifier {
       rejectionReason: rejectionReason,
       role: role,
     );
+    // Keep the public profile (verified check, role) in step.
+    final snapshot = AppUser(
+      firebaseUid: uid,
+      fullName: user.fullName,
+      username: user.username,
+      password: '',
+      role: role ?? user.role,
+      profilePhotoUrl: user.profilePhotoUrl,
+      status: status ?? user.status,
+      dropOffLatitude: user.dropOffLatitude,
+      dropOffLongitude: user.dropOffLongitude,
+      createdAt: user.createdAt,
+    );
+    await FirebaseService.syncPublicProfile(snapshot);
+  }
+
+  // ---------------- Automatic verification checks ----------------
+
+  static final _phPhone = RegExp(r'^(09|\+639)\d{9}$');
+
+  /// Checks the admin would otherwise do by hand. When every check passes
+  /// the account is marked "Ready to approve" and can be approved in one
+  /// tap. The admin still makes the final decision.
+  List<VerificationCheck> verificationChecks(AppUser user) {
+    String norm(String v) => v.trim().toLowerCase();
+    final others = memberUsers.where((u) => !_sameUser(u, user));
+    final phone = user.phone.replaceAll(RegExp(r'[\s-]'), '');
+    final nameParts = user.fullName
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.length > 1)
+        .toList();
+    final needsPermit = user.role == UserRole.junkShop;
+    final duplicate = others.any(
+      (u) =>
+          (phone.isNotEmpty &&
+              u.phone.replaceAll(RegExp(r'[\s-]'), '') == phone) ||
+          (user.email.isNotEmpty && norm(u.email) == norm(user.email)),
+    );
+    return [
+      VerificationCheck(
+        'Email address verified',
+        user.emailVerified,
+        user.emailVerified
+            ? 'Confirmed through the verification link.'
+            : 'The user has not opened the email verification link yet.',
+      ),
+      VerificationCheck(
+        'ID uploaded (front and back)',
+        user.idDocument != null && user.idBackDocument != null,
+        'Both sides of a valid ID are needed.',
+      ),
+      if (needsPermit)
+        VerificationCheck(
+          'Business permit uploaded',
+          user.permitDocument != null,
+          'Junk shops must upload a business or barangay permit.',
+        ),
+      VerificationCheck(
+        'Full name looks complete',
+        nameParts.length >= 2 &&
+            !RegExp(r'\d').hasMatch(user.fullName),
+        'First and last name, letters only.',
+      ),
+      VerificationCheck(
+        'Philippine mobile number',
+        _phPhone.hasMatch(phone),
+        'Format 09XXXXXXXXX.',
+      ),
+      VerificationCheck(
+        'Address in Oroquieta City',
+        norm(user.address).contains('oroquieta') ||
+            guessBarangay(user.address) != null,
+        'The address should mention Oroquieta City.',
+      ),
+      VerificationCheck(
+        'No duplicate account',
+        !duplicate,
+        duplicate
+            ? 'Another account uses the same phone number or email.'
+            : 'Phone and email are not used by another account.',
+      ),
+    ];
+  }
+
+  bool isReadyToApprove(AppUser user) =>
+      user.status == AccountStatus.pending &&
+      verificationChecks(user).every((c) => c.passed);
+
+  List<AppUser> get readyToApprove =>
+      memberUsers.where(isReadyToApprove).toList();
+
+  /// Approves every pending account that passed all checks.
+  Future<int> approveAllReady() async {
+    var count = 0;
+    for (final user in readyToApprove) {
+      await approve(user);
+      count++;
+    }
+    return count;
   }
 
   Future<String?> addCategory(String value) async {
@@ -676,6 +838,7 @@ class AppProvider extends ChangeNotifier {
     required String address,
     Uint8List? profilePhoto,
     String profilePhotoExtension = 'jpg',
+    LatLng? dropOff,
   }) async {
     final user = currentUser;
     if (user == null) return 'No signed-in user.';
@@ -692,6 +855,7 @@ class AppProvider extends ChangeNotifier {
       address: address,
       profilePhoto: profilePhoto,
       profilePhotoExtension: profilePhotoExtension,
+      dropOff: dropOff,
     );
   }
 
@@ -703,6 +867,7 @@ class AppProvider extends ChangeNotifier {
     required String address,
     Uint8List? profilePhoto,
     required String profilePhotoExtension,
+    LatLng? dropOff,
   }) async {
     try {
       final photoUrl = await FirebaseService.updateProfile(
@@ -712,8 +877,14 @@ class AppProvider extends ChangeNotifier {
         address: address.trim(),
         profilePhoto: profilePhoto,
         profilePhotoExtension: profilePhotoExtension,
+        dropOffLatitude: dropOff?.latitude,
+        dropOffLongitude: dropOff?.longitude,
       );
       user.fullName = fullName.trim();
+      if (dropOff != null) {
+        user.dropOffLatitude = dropOff.latitude;
+        user.dropOffLongitude = dropOff.longitude;
+      }
       user.phone = phone.trim();
       user.address = address.trim();
       if (profilePhoto != null) {
@@ -721,6 +892,7 @@ class AppProvider extends ChangeNotifier {
         user.profilePhotoUrl = photoUrl;
       }
       _log(LogType.settings, '${user.username} updated their profile');
+      unawaited(FirebaseService.syncPublicProfile(user));
       notifyListeners();
       return null;
     } catch (error) {
@@ -765,6 +937,7 @@ class AppProvider extends ChangeNotifier {
     required AppUser from,
     required AppUser to,
     required int stars,
+    required String postId,
     String comment = '',
   }) async {
     if (_sameUser(from, to)) return 'You cannot rate yourself.';
@@ -779,6 +952,7 @@ class AppProvider extends ChangeNotifier {
         to: to,
         stars: stars,
         comment: comment.trim(),
+        postId: postId,
       );
       if (existing != null) {
         existing.stars = stars;
@@ -926,6 +1100,7 @@ class AppProvider extends ChangeNotifier {
     final u = currentUser;
     if (u != null) _log(LogType.login, '${u.fullName} logged out');
     currentUser = null;
+    _publicProfilesBackfilled = false;
     users.clear();
     logs.clear();
     ratings.clear();
@@ -942,10 +1117,24 @@ class AppProvider extends ChangeNotifier {
     super.dispose();
   }
 
+  /// Households, collectors and junk shops. The admin account is not
+  /// counted or listed as a user.
+  List<AppUser> get memberUsers =>
+      users.where((u) => u.role != UserRole.admin).toList();
+
   int get pendingCount =>
-      users.where((u) => u.status == AccountStatus.pending).length;
+      memberUsers.where((u) => u.status == AccountStatus.pending).length;
 
-  int countStatus(AccountStatus s) => users.where((u) => u.status == s).length;
+  int countStatus(AccountStatus s) =>
+      memberUsers.where((u) => u.status == s).length;
 
-  int countRole(UserRole r) => users.where((u) => u.role == r).length;
+  int countRole(UserRole r) => memberUsers.where((u) => u.role == r).length;
+}
+
+/// One automatic account check shown to the admin.
+class VerificationCheck {
+  const VerificationCheck(this.label, this.passed, this.detail);
+  final String label;
+  final bool passed;
+  final String detail;
 }

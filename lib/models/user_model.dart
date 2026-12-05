@@ -116,6 +116,9 @@ class AppUser {
     this.rejectionReason,
     this.firebaseUid,
     this.documentsSubmitted = false,
+    this.emailVerified = false,
+    this.dropOffLatitude,
+    this.dropOffLongitude,
     DateTime? createdAt,
     DateTime? lastActive,
   }) : createdAt = createdAt ?? DateTime.now(),
@@ -140,6 +143,16 @@ class AppUser {
   final String? firebaseUid;
   bool documentsSubmitted;
   DateTime lastActive;
+  bool emailVerified;
+
+  /// Optional public drop-off point of a junk shop or collector, so a
+  /// household can bring the materials there themselves.
+  double? dropOffLatitude;
+  double? dropOffLongitude;
+  bool get hasDropOff => dropOffLatitude != null && dropOffLongitude != null;
+
+  /// Approved accounts get the verified check mark.
+  bool get isVerified => status == AccountStatus.approved;
 
   bool get isInactive => DateTime.now().difference(lastActive).inDays >= 30;
   bool get requiresPermit => role == UserRole.junkShop;

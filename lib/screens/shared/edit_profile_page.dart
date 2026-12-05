@@ -4,8 +4,13 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:latlong2/latlong.dart';
+
+import '../../models/user_model.dart';
 import '../../providers/app_provider.dart';
 import '../../widgets/header_background.dart';
+import '../../services/media_service.dart';
+import 'location_picker_page.dart';
 
 class EditProfilePage extends StatefulWidget {
   const EditProfilePage({super.key});
@@ -22,6 +27,8 @@ class _EditProfilePageState extends State<EditProfilePage> {
   Uint8List? _photo;
   String _photoExtension = 'jpg';
   bool _saving = false;
+  LatLng? _dropOff;
+  bool _dropOffChanged = false;
 
   @override
   void initState() {
@@ -31,6 +38,31 @@ class _EditProfilePageState extends State<EditProfilePage> {
     _phone = TextEditingController(text: user?.phone);
     _address = TextEditingController(text: user?.address);
     _photo = user?.profilePhoto;
+    if (user != null && user.hasDropOff) {
+      _dropOff = LatLng(user.dropOffLatitude!, user.dropOffLongitude!);
+    }
+  }
+
+  Future<void> _pickDropOff() async {
+    final picked = await Navigator.push<LatLng>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => LocationPickerPage(
+          initial: _dropOff,
+          title: 'Pin your drop-off point',
+          hint:
+              'Tap your shop or the place where households can bring '
+              'recyclables. Do not pin your house if you do not accept '
+              'walk-ins. This pin is public.',
+        ),
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _dropOff = picked;
+        _dropOffChanged = true;
+      });
+    }
   }
 
   @override
@@ -51,6 +83,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
       address: _address.text,
       profilePhoto: _photo,
       profilePhotoExtension: _photoExtension,
+      dropOff: _dropOffChanged ? _dropOff : null,
     );
     if (!mounted) return;
     setState(() => _saving = false);
@@ -86,7 +119,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
                                   .currentUser
                                   ?.profilePhotoUrl !=
                               null
-                        ? NetworkImage(
+                        ? appImageProvider(
                             context
                                 .read<AppProvider>()
                                 .currentUser!
@@ -130,7 +163,10 @@ class _EditProfilePageState extends State<EditProfilePage> {
             ),
             const SizedBox(height: 16),
             const Text(
-              'Keep your contact details updated so other users can coordinate safely.',
+              'Your name, phone, email and address are private. Other users '
+              'only see your username, photo, role and ratings. Your phone '
+              'and pinned house are shared only with the collector or junk '
+              'shop whose offer you accept.',
               style: TextStyle(height: 1.4),
             ),
             const SizedBox(height: 20),
@@ -172,6 +208,28 @@ class _EditProfilePageState extends State<EditProfilePage> {
               ),
               validator: _required,
             ),
+            if (context.read<AppProvider>().currentUser?.role ==
+                    UserRole.collector ||
+                context.read<AppProvider>().currentUser?.role ==
+                    UserRole.junkShop) ...[
+              const SizedBox(height: 14),
+              Card(
+                margin: EdgeInsets.zero,
+                child: ListTile(
+                  leading: const Icon(Icons.storefront_outlined),
+                  title: const Text('Drop-off point (public)'),
+                  subtitle: Text(
+                    _dropOff == null
+                        ? 'Not set. Pin it so households can bring their '
+                              'recyclables to you.'
+                        : 'Pinned at ${_dropOff!.latitude.toStringAsFixed(5)}, '
+                              '${_dropOff!.longitude.toStringAsFixed(5)}',
+                  ),
+                  trailing: const Icon(Icons.edit_location_alt_outlined),
+                  onTap: _pickDropOff,
+                ),
+              ),
+            ],
             const SizedBox(height: 24),
             FilledButton.icon(
               onPressed: _saving ? null : _save,

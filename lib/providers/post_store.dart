@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../models/recyclable_post.dart';
 import '../services/firebase_service.dart';
+import '../services/media_service.dart';
+import '../utils/barangays.dart';
+import '../utils/location_helper.dart';
 
 /// Firestore-backed store for posts, offers, notifications, messages, and
 /// Suki contacts. Lists are UI caches; Firestore is the durable source of
@@ -54,10 +56,46 @@ class PostStore extends ChangeNotifier {
     debugPrint('$where failed: $error');
     _syncError = '$where: $error';
     notifyListeners();
+    _scheduleReconnect();
+  }
+
+  // A Firestore listener stops for good after an error (for example when
+  // the phone was offline or the login token was not ready yet). Instead of
+  // waiting for the user to log in again, reconnect automatically.
+  Timer? _reconnectTimer;
+  int _reconnectAttempts = 0;
+  bool _reloading = false;
+
+  void _scheduleReconnect() {
+    if (_reconnectTimer?.isActive == true || _reconnectAttempts >= 6) return;
+    if (FirebaseAuth.instance.currentUser == null) return;
+    _reconnectAttempts++;
+    final delay = Duration(seconds: 3 * _reconnectAttempts);
+    _reconnectTimer = Timer(delay, () async {
+      if (FirebaseAuth.instance.currentUser == null || _reloading) return;
+      _reloading = true;
+      try {
+        await loadForCurrentUser();
+      } catch (error) {
+        debugPrint('Reconnect failed: $error');
+      } finally {
+        _reloading = false;
+      }
+    });
+  }
+
+  /// Called when data arrives successfully, so later errors retry again.
+  void _markHealthy() {
+    _reconnectAttempts = 0;
+    if (_syncError != null) {
+      _syncError = null;
+    }
   }
 
   /// Stops all listeners and forgets the previous account's data (logout).
   void clear() {
+    _reconnectTimer?.cancel();
+    _reconnectAttempts = 0;
     _stopRealtimeListeners();
     _posts.clear();
     _messages.clear();
@@ -102,6 +140,26 @@ class PostStore extends ChangeNotifier {
           .where((p) => p.collectorUsername == username && p.status.isClosed)
           .toList()
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+  /// The newest finished pickup (collected or sold) between the signed-in
+  /// user and [otherUid]. Ratings are allowed only when this exists.
+  RecyclablePost? completedWith(String? otherUid) {
+    final me = _uid;
+    if (me == null || otherUid == null) return null;
+    final done = _posts.where(
+      (p) =>
+          (p.status == PostStatus.collected || p.status == PostStatus.sold) &&
+          ((p.householdUid == me && p.acceptedProviderUid == otherUid) ||
+              (p.acceptedProviderUid == me && p.householdUid == otherUid)),
+    ).toList();
+    if (done.isEmpty) return null;
+    done.sort(
+      (a, b) => (b.completedAt ?? b.createdAt).compareTo(
+        a.completedAt ?? a.createdAt,
+      ),
+    );
+    return done.first;
+  }
 
   List<RecyclablePost> _newestFirst(Iterable<RecyclablePost> posts) =>
       posts.toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt));
@@ -251,14 +309,16 @@ class PostStore extends ChangeNotifier {
   Future<void> _notifyAllProviders(RecyclablePost post) async {
     final senderUid = _uid;
     if (senderUid == null) return;
+    // Public profiles only: other users' private account data is not
+    // readable any more.
     final providers = await _db
-        .collection('users')
-        .where('role', whereIn: ['collector', 'junkShop'])
-        .where('status', isEqualTo: 'approved')
+        .collection('publicProfiles')
+        .where('verified', isEqualTo: true)
         .get();
     for (final provider in providers.docs) {
       if (provider.id == senderUid) continue;
       final data = provider.data();
+      if (data['role'] != 'collector' && data['role'] != 'junkShop') continue;
       final username = data['username'] as String?;
       if (username == null || username.isEmpty) continue;
       await _saveNotificationForUid(
@@ -1066,6 +1126,7 @@ class PostStore extends ChangeNotifier {
   void _watchPosts(String source, Query<Map<String, dynamic>> query) {
     _postSubscriptions.add(
       query.snapshots().listen((snapshot) {
+        if (!snapshot.metadata.isFromCache) _markHealthy();
         final ids = snapshot.docs.map((doc) => doc.id).toSet();
         _postSourceIds[source] = ids;
         for (final change in snapshot.docChanges) {
@@ -1213,6 +1274,7 @@ class PostStore extends ChangeNotifier {
   }
 
   void _replaceNotifications(QuerySnapshot<Map<String, dynamic>> snapshot) {
+    if (!snapshot.metadata.isFromCache) _markHealthy();
     _notifications
       ..clear()
       ..addAll(
@@ -1357,6 +1419,7 @@ class PostStore extends ChangeNotifier {
 
   @override
   void dispose() {
+    _reconnectTimer?.cancel();
     _stopRealtimeListeners();
     super.dispose();
   }
@@ -1368,14 +1431,21 @@ class PostStore extends ChangeNotifier {
     }
     post.householdUid ??= uid;
     var photoUrl = post.photoUrl;
-    if (post.photo != null) {
-      final path = 'posts/${post.householdUid}/${post.id}/photo.jpg';
-      final ref = FirebaseService.storage.ref(path);
-      await ref.putData(
-        post.photo!,
-        SettableMetadata(contentType: 'image/jpeg'),
-      );
-      photoUrl = await ref.getDownloadURL();
+    if (post.photo != null && (photoUrl == null || photoUrl.isEmpty)) {
+      // A failed photo upload must never stop the post from being saved
+      // (Firebase Storage needs the Blaze plan). MediaService falls back to
+      // Firestore for small photos.
+      try {
+        photoUrl = await MediaService.upload(
+          storagePath: 'posts/${post.householdUid}/${post.id}/photo.jpg',
+          mediaId: 'post_${post.id}',
+          bytes: post.photo!,
+          extension: 'jpg',
+        );
+      } catch (error) {
+        debugPrint('Post photo upload failed, saving without photo: $error');
+        photoUrl = null;
+      }
     }
     final postRef = _db.collection('posts').doc(post.id);
     final isOwner = uid == post.householdUid;
@@ -1386,9 +1456,11 @@ class PostStore extends ChangeNotifier {
       'material': post.material,
       'quantity': post.quantity,
       'unit': post.unit,
-      'areaLabel': 'Approximate pickup area',
-      'approxLatitude': post.approxLocation.latitude,
-      'approxLongitude': post.approxLocation.longitude,
+      // Only the barangay is public. The coordinates are the city center,
+      // so nobody can find the house before an offer is accepted.
+      'areaLabel': areaLabelFor(post.barangay),
+      'approxLatitude': oroquietaCenter.latitude,
+      'approxLongitude': oroquietaCenter.longitude,
       'scheduleLabel': post.scheduleLabel,
       'scheduledAt': post.scheduledAt == null
           ? null
@@ -1496,14 +1568,12 @@ class PostStore extends ChangeNotifier {
     }
     String? photoUrl;
     if (photoBytes != null) {
-      final ref = FirebaseService.storage.ref(
-        'messages/${message.postId}/${message.id}.jpg',
+      photoUrl = await MediaService.upload(
+        storagePath: 'messages/${message.postId}/${message.id}.jpg',
+        mediaId: 'msg_${message.id}',
+        bytes: photoBytes,
+        extension: 'jpg',
       );
-      await ref.putData(
-        photoBytes,
-        SettableMetadata(contentType: 'image/jpeg'),
-      );
-      photoUrl = await ref.getDownloadURL();
     }
     await _db
         .collection('conversations')
@@ -1545,14 +1615,12 @@ class PostStore extends ChangeNotifier {
     }, SetOptions(merge: true));
     String? photoUrl;
     if (photoBytes != null) {
-      final ref = FirebaseService.storage.ref(
-        'messages/$conversationKey/${message.id}.jpg',
+      photoUrl = await MediaService.upload(
+        storagePath: 'messages/$conversationKey/${message.id}.jpg',
+        mediaId: 'dm_${message.id}',
+        bytes: photoBytes,
+        extension: 'jpg',
       );
-      await ref.putData(
-        photoBytes,
-        SettableMetadata(contentType: 'image/jpeg'),
-      );
-      photoUrl = await ref.getDownloadURL();
     }
     await _db
         .collection('conversations')
@@ -1665,7 +1733,12 @@ class PostStore extends ChangeNotifier {
       location: LatLng(latitude, longitude),
       address: hasPrivateLegacyDetails
           ? (data['address'] as String?) ?? ''
-          : (data['areaLabel'] as String?) ?? 'Approximate pickup area',
+          : (data['areaLabel'] as String?) ?? 'Oroquieta City',
+      barangay: ((data['areaLabel'] as String?) ?? '')
+          .replaceAll(', Oroquieta City', '')
+          .replaceAll('Oroquieta City', '')
+          .replaceAll('Approximate pickup area', '')
+          .trim(),
       scheduleLabel: (data['scheduleLabel'] as String?) ?? '',
       scheduledAt: _date(data['scheduledAt']),
       notes: (data['notes'] as String?) ?? '',
@@ -1767,11 +1840,8 @@ class PostStore extends ChangeNotifier {
       debugPrint('Username directory lookup failed: $error');
     }
     // Fallback for users who haven't logged in since the directory existed.
-    // Approved providers are readable, so constrain the query to them.
     final result = await _db
-        .collection('users')
-        .where('role', whereIn: ['collector', 'junkShop'])
-        .where('status', isEqualTo: 'approved')
+        .collection('publicProfiles')
         .where('username', isEqualTo: username)
         .limit(1)
         .get();

@@ -9,6 +9,8 @@ import '../../services/session_loader.dart';
 import '../../services/push_notification_service.dart';
 import '../../widgets/app_background.dart';
 import 'register_page.dart';
+import '../../services/security_service.dart';
+import '../../utils/app_info.dart';
 import 'biometric_verification_page.dart';
 import '../admin/admin_dashboard.dart';
 import '../dashboards/role_dashboard.dart';
@@ -56,14 +58,32 @@ class _LoginPageState extends State<LoginPage> {
     final store = context.read<PostStore>();
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
+    final identity = _username.text;
+    final locked = await SecurityService.lockRemaining(identity);
+    if (locked != null) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Too many failed attempts. Try again in '
+            '${SecurityService.formatWait(locked)}, or use Forgot password.',
+          ),
+        ),
+      );
+      return;
+    }
     // Keeps this page open while sign-in finishes (see AppProvider).
     app.setLoginInProgress(true);
     try {
-      final message = await app.loginWithFirebase(
-        _username.text,
-        _password.text,
-      );
+      var message = await app.loginWithFirebase(identity, _password.text);
       if (!mounted) return;
+      if (message == 'Incorrect email/username or password.') {
+        message = await SecurityService.recordFailure(identity);
+        if (!mounted) return;
+      } else if (message == null && app.currentUser != null) {
+        final failed = await SecurityService.resetAfterSuccess(identity);
+        app.recordFailedLoginsBefore(failed);
+        if (!mounted) return;
+      }
       if (app.emailVerificationRequired) {
         setState(() => _showVerificationNotice = true);
         return;
@@ -218,7 +238,7 @@ class _LoginPageState extends State<LoginPage> {
                         const Icon(
                           Icons.recycling_rounded,
                           size: 76,
-                          color: Color(0xFF4ADE80),
+                          color: Color(0xFF5EEAD4),
                         ),
                         const SizedBox(height: 8),
                         const Text(
@@ -308,8 +328,8 @@ class _LoginPageState extends State<LoginPage> {
                                   height: 52,
                                   child: FilledButton(
                                     style: FilledButton.styleFrom(
-                                      backgroundColor: const Color(0xFF4ADE80),
-                                      foregroundColor: const Color(0xFF102B1A),
+                                      backgroundColor: const Color(0xFF5EEAD4),
+                                      foregroundColor: const Color(0xFF0A2F2C),
                                     ),
                                     onPressed: _login,
                                     child: const Text(
@@ -384,7 +404,7 @@ class _LoginPageState extends State<LoginPage> {
                                       child: const Text(
                                         'Create Account',
                                         style: TextStyle(
-                                          color: Color(0xFF4ADE80),
+                                          color: Color(0xFF5EEAD4),
                                           fontWeight: FontWeight.bold,
                                         ),
                                       ),
@@ -403,6 +423,11 @@ class _LoginPageState extends State<LoginPage> {
                             fontSize: 10,
                             letterSpacing: 2,
                           ),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          kAppBuildLabel,
+                          style: TextStyle(color: Colors.white54, fontSize: 10),
                         ),
                         const SizedBox(height: 14),
                       ],
@@ -435,7 +460,7 @@ class _LoginPageState extends State<LoginPage> {
       decoration: InputDecoration(
         labelText: label,
         labelStyle: const TextStyle(color: Colors.white70),
-        prefixIcon: Icon(icon, color: const Color(0xFF4ADE80)),
+        prefixIcon: Icon(icon, color: const Color(0xFF5EEAD4)),
         suffixIcon: suffix,
         filled: true,
         fillColor: Colors.white.withValues(alpha: 0.20),
@@ -446,7 +471,7 @@ class _LoginPageState extends State<LoginPage> {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(13),
-          borderSide: const BorderSide(color: Color(0xFF4ADE80), width: 1.5),
+          borderSide: const BorderSide(color: Color(0xFF5EEAD4), width: 1.5),
         ),
       ),
     );

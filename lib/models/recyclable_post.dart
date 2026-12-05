@@ -104,6 +104,7 @@ class RecyclablePost {
     this.anonymous = false,
     this.requiresPrivacyMigration = false,
     this.privateDetailsLoaded = true,
+    this.barangay = '',
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
@@ -121,6 +122,9 @@ class RecyclablePost {
   final String unit; // 'kg' or 'pcs'
   LatLng location; // Exact after authorization; approximate while open.
   String address;
+
+  /// Barangay shown to collectors before an offer is accepted.
+  String barangay;
   final String scheduleLabel;
   final DateTime? scheduledAt;
   final String notes;

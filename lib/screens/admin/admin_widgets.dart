@@ -1,11 +1,14 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/user_model.dart';
+import '../../services/media_service.dart';
 
 class AdminColors {
-  static const deep = Color(0xFF14573A);
-  static const mid = Color(0xFF238B45);
-  static const mint = Color(0xFFE3F3E8);
+  static const deep = Color(0xFF0B6E65);
+  static const mid = Color(0xFF0F9D8F);
+  static const mint = Color(0xFFE0F4F2);
 }
 
 IconData roleIcon(UserRole role) {
@@ -26,7 +29,7 @@ Color statusColor(AccountStatus s) {
     case AccountStatus.pending:
       return Colors.orange;
     case AccountStatus.approved:
-      return const Color(0xFF2E9E57);
+      return const Color(0xFF12A594);
     case AccountStatus.rejected:
       return Colors.red;
     case AccountStatus.suspended:
@@ -184,8 +187,8 @@ class DocumentTile extends StatelessWidget {
                   height: 64,
                   child: doc.isImage
                       ? doc.remoteUrl != null
-                            ? Image.network(
-                                doc.remoteUrl!,
+                            ? Image(
+                                image: appImageProvider(doc.remoteUrl!),
                                 fit: BoxFit.cover,
                                 errorBuilder: (_, _, _) =>
                                     const Icon(Icons.broken_image_outlined),
@@ -250,6 +253,27 @@ class DocumentViewerPage extends StatelessWidget {
   final String title;
   final UploadedDoc document;
 
+  Future<void> _download(BuildContext context) async {
+    final url = document.remoteUrl!;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      if (url.startsWith('media:')) {
+        final bytes = await MediaService.loadBytes(url);
+        await FilePicker.platform.saveFile(
+          dialogTitle: 'Save document',
+          fileName: document.name,
+          bytes: bytes,
+        );
+      } else {
+        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      }
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Could not open the file: $error')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -265,8 +289,8 @@ class DocumentViewerPage extends StatelessWidget {
               maxScale: 6,
               child: Center(
                 child: document.remoteUrl != null
-                    ? Image.network(
-                        document.remoteUrl!,
+                    ? Image(
+                        image: appImageProvider(document.remoteUrl!),
                         errorBuilder: (_, _, _) => const Text(
                           'This image could not be displayed.',
                           style: TextStyle(color: Colors.white),
@@ -302,15 +326,62 @@ class DocumentViewerPage extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '${document.isPdf ? 'PDF' : 'Word'} preview is not available yet. '
-                      'Ask the user to upload a clear photo (JPG/PNG) of the document so it can be verified.',
+                      '${document.isPdf ? 'PDF' : 'Word'} preview is not available in the app. '
+                      'Download the file to open it.',
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: Colors.white60),
                     ),
+                    if (document.remoteUrl != null) ...[
+                      const SizedBox(height: 16),
+                      FilledButton.icon(
+                        onPressed: () => _download(context),
+                        icon: const Icon(Icons.download),
+                        label: const Text('Download file'),
+                      ),
+                    ],
                   ],
                 ),
               ),
             ),
+    );
+  }
+}
+
+/// Green "Ready to approve" / orange "Needs review" chip from the automatic
+/// account checks.
+class AutoCheckChip extends StatelessWidget {
+  const AutoCheckChip({super.key, required this.ready, this.failed = 0});
+  final bool ready;
+  final int failed;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = ready ? const Color(0xFF12A594) : Colors.orange.shade800;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            ready ? Icons.verified_outlined : Icons.rule,
+            size: 14,
+            color: color,
+          ),
+          const SizedBox(width: 4),
+          Text(
+            ready ? 'Ready to approve' : '$failed check(s) need review',
+            style: TextStyle(
+              color: color,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

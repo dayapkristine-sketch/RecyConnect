@@ -12,6 +12,7 @@ import 'admin_reports_page.dart';
 import 'admin_settings_page.dart';
 import 'admin_user_detail_page.dart';
 import 'admin_widgets.dart';
+import 'admin_security_page.dart';
 
 class AdminHomeTab extends StatelessWidget {
   const AdminHomeTab({super.key, required this.onNavigate});
@@ -22,7 +23,7 @@ class AdminHomeTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppProvider>();
-    final pendingUsers = app.users
+    final pendingUsers = app.memberUsers
         .where((u) => u.status == AccountStatus.pending)
         .toList()
         .reversed
@@ -45,7 +46,7 @@ class AdminHomeTab extends StatelessWidget {
                   _stat(
                     context,
                     'Total users',
-                    app.users.length,
+                    app.memberUsers.length,
                     Icons.people_alt_outlined,
                     AdminColors.mid,
                   ),
@@ -87,7 +88,7 @@ class AdminHomeTab extends StatelessWidget {
                     'Approved',
                     app.countStatus(AccountStatus.approved),
                     Icons.verified_outlined,
-                    const Color(0xFF2E9E57),
+                    const Color(0xFF12A594),
                   ),
                   const SizedBox(width: 12),
                   _stat(
@@ -135,7 +136,12 @@ class AdminHomeTab extends StatelessWidget {
                     icon: Icons.security_outlined,
                     label: 'Security',
                     badge: app.countStatus(AccountStatus.suspended),
-                    onTap: () => onNavigate(1),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const AdminSecurityPage(),
+                      ),
+                    ),
                   ),
                   ServiceTile(
                     icon: Icons.tune_rounded,
@@ -155,8 +161,8 @@ class AdminHomeTab extends StatelessWidget {
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   children: [
-                    _roleCard(app, UserRole.household, const Color(0xFF2E7D32)),
-                    _roleCard(app, UserRole.collector, const Color(0xFF00796B)),
+                    _roleCard(app, UserRole.household, const Color(0xFF0F9D8F)),
+                    _roleCard(app, UserRole.collector, const Color(0xFF2563EB)),
                     _roleCard(app, UserRole.junkShop, const Color(0xFF455A64)),
                   ],
                 ),
@@ -166,6 +172,11 @@ class AdminHomeTab extends StatelessWidget {
                 actionLabel: 'See all',
                 onAction: () => onNavigate(2),
               ),
+              if (app.readyToApprove.isNotEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 10),
+                  child: ApproveAllReadyCard(),
+                ),
               if (pendingUsers.isEmpty)
                 const Card(
                   child: Padding(
@@ -362,7 +373,7 @@ class AdminHomeTab extends StatelessWidget {
 
   Widget _roleCard(AppProvider app, UserRole role, Color color) {
     final total = app.countRole(role);
-    final approved = app.users
+    final approved = app.memberUsers
         .where((u) => u.role == role && u.status == AccountStatus.approved)
         .length;
     return Container(
@@ -429,12 +440,87 @@ class AdminHomeTab extends StatelessWidget {
           u.fullName,
           style: const TextStyle(fontWeight: FontWeight.bold),
         ),
-        subtitle: Text('${u.role.label} • ${timeAgo(u.createdAt)}\n$docs'),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('${u.role.label} • ${timeAgo(u.createdAt)}\n$docs'),
+            const SizedBox(height: 4),
+            Builder(
+              builder: (context) {
+                final app = context.read<AppProvider>();
+                final failed = app
+                    .verificationChecks(u)
+                    .where((c) => !c.passed)
+                    .length;
+                return AutoCheckChip(ready: failed == 0, failed: failed);
+              },
+            ),
+          ],
+        ),
         isThreeLine: true,
         trailing: const Icon(Icons.chevron_right),
         onTap: () => Navigator.push(
           context,
           MaterialPageRoute(builder: (_) => AdminUserDetailPage(user: u)),
+        ),
+      ),
+    );
+  }
+}
+
+/// "N accounts passed every automatic check" with one-tap approval, for
+/// when the admin is busy.
+class ApproveAllReadyCard extends StatefulWidget {
+  const ApproveAllReadyCard({super.key});
+
+  @override
+  State<ApproveAllReadyCard> createState() => _ApproveAllReadyCardState();
+}
+
+class _ApproveAllReadyCardState extends State<ApproveAllReadyCard> {
+  bool _busy = false;
+
+  Future<void> _approveAll() async {
+    final app = context.read<AppProvider>();
+    final ready = app.readyToApprove;
+    final ok = await confirmDialog(
+      context,
+      title: 'Approve ${ready.length} account(s)?',
+      message:
+          'These accounts passed every automatic check: verified email, '
+          'complete documents, full name, Philippine mobile number, '
+          'Oroquieta address, and no duplicate. Approve them all now?',
+      confirmLabel: 'Approve all',
+    );
+    if (!ok || !mounted) return;
+    setState(() => _busy = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final count = await app.approveAllReady();
+      messenger.showSnackBar(
+        SnackBar(content: Text('$count account(s) approved.')),
+      );
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Could not approve all: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final count = context.watch<AppProvider>().readyToApprove.length;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: ListTile(
+        leading: const Icon(Icons.bolt_rounded, color: Color(0xFF12A594)),
+        title: Text('$count account(s) ready to approve'),
+        subtitle: const Text('Every automatic check passed'),
+        trailing: FilledButton(
+          onPressed: _busy ? null : _approveAll,
+          child: Text(_busy ? 'Approving…' : 'Approve all'),
         ),
       ),
     );

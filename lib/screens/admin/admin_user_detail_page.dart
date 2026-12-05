@@ -141,6 +141,41 @@ class AdminUserDetailPage extends StatelessWidget {
             },
           ),
 
+          if (user.status == AccountStatus.pending) ...[
+            const SectionHeader('Automatic checks'),
+            Card(
+              child: Column(
+                children: [
+                  for (final c in app.verificationChecks(user))
+                    ListTile(
+                      dense: true,
+                      leading: Icon(
+                        c.passed ? Icons.check_circle : Icons.error_outline,
+                        color: c.passed
+                            ? const Color(0xFF12A594)
+                            : Colors.orange.shade800,
+                      ),
+                      title: Text(c.label),
+                      subtitle: Text(c.detail),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: Text(
+                      app.isReadyToApprove(user)
+                          ? 'All checks passed. Look at the ID photos once, '
+                                'then approve.'
+                          : 'Some checks did not pass. Review the documents '
+                                'carefully, or reject with a reason.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SectionHeader('Actions'),
           if (!user.hasRequiredDocuments &&
               (user.status == AccountStatus.pending ||

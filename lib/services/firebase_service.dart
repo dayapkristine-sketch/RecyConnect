@@ -1,9 +1,11 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 
+import 'media_service.dart';
 import '../models/user_model.dart';
 import '../models/activity_log.dart';
 import '../models/feedback_model.dart';
@@ -71,6 +73,26 @@ class FirebaseService {
   static String _idType(IdType value) => value.name;
 
   static Future<void> registerUser({required AppUser user}) async {
+    // Check file sizes before the account is created, so a rejected upload
+    // never leaves a half-registered account behind. Photos are compressed
+    // automatically; PDF and Word files must already be small.
+    for (final doc in [
+      user.idDocument,
+      user.idBackDocument,
+      user.permitDocument,
+    ]) {
+      if (doc != null &&
+          !MediaService.isImageExtension(doc.extension) &&
+          doc.bytes.length > MediaService.maxFirestoreBytes) {
+        throw FirebaseAuthException(
+          code: 'document-too-large',
+          message:
+              '"${doc.name}" is too large. PDF and Word files must be under '
+              '${MediaService.maxFirestoreBytes ~/ 1024} KB. Take a photo of '
+              'the document (JPG/PNG) instead.',
+        );
+      }
+    }
     final credential = await auth.createUserWithEmailAndPassword(
       email: user.email,
       password: user.password,
@@ -176,6 +198,10 @@ class FirebaseService {
     await db.collection('users').doc(refreshedUser.uid).set({
       'lastActive': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
+    if (refreshedUser.emailVerified && profile['emailVerified'] != true) {
+      await markEmailVerified();
+      profile['emailVerified'] = true;
+    }
 
     return AppUser(
       firebaseUid: refreshedUser.uid,
@@ -197,6 +223,9 @@ class FirebaseService {
       phone: (profile['phone'] as String?) ?? '',
       address: (profile['address'] as String?) ?? '',
       profilePhotoUrl: profile['profilePhotoUrl'] as String?,
+      dropOffLatitude: (profile['dropOffLatitude'] as num?)?.toDouble(),
+      dropOffLongitude: (profile['dropOffLongitude'] as num?)?.toDouble(),
+      emailVerified: profile['emailVerified'] == true,
       status: AccountStatus.values.firstWhere(
         (value) => value.name == profile['status'],
         orElse: () => AccountStatus.pending,
@@ -235,6 +264,9 @@ class FirebaseService {
       phone: (data['phone'] as String?) ?? '',
       address: (data['address'] as String?) ?? '',
       profilePhotoUrl: data['profilePhotoUrl'] as String?,
+      dropOffLatitude: (data['dropOffLatitude'] as num?)?.toDouble(),
+      dropOffLongitude: (data['dropOffLongitude'] as num?)?.toDouble(),
+      emailVerified: data['emailVerified'] == true,
       status: AccountStatus.values.firstWhere(
         (value) => value.name == data['status'],
         orElse: () => AccountStatus.pending,
@@ -258,7 +290,25 @@ class FirebaseService {
     final user = auth.currentUser;
     if (user == null) return false;
     await user.reload();
-    return auth.currentUser?.emailVerified ?? false;
+    final verified = auth.currentUser?.emailVerified ?? false;
+    if (verified) await markEmailVerified();
+    return verified;
+  }
+
+  /// Copies "email verified" from Firebase Auth to the profile so the admin's
+  /// automatic checks can see it. The rules only accept `true` when the
+  /// sign-in token itself says the email is verified.
+  static Future<void> markEmailVerified() async {
+    final user = auth.currentUser;
+    if (user == null || !user.emailVerified) return;
+    try {
+      await user.getIdToken(true);
+      await db.collection('users').doc(user.uid).set({
+        'emailVerified': true,
+      }, SetOptions(merge: true));
+    } catch (error) {
+      debugPrint('Could not save email verification: $error');
+    }
   }
 
   static Future<void> sendPasswordReset(String email) {
@@ -309,11 +359,15 @@ class FirebaseService {
     String? address,
     Uint8List? profilePhoto,
     String profilePhotoExtension = 'jpg',
+    double? dropOffLatitude,
+    double? dropOffLongitude,
   }) async {
     final values = <String, dynamic>{
       'fullName': ?fullName,
       'phone': ?phone,
       'address': ?address,
+      'dropOffLatitude': ?dropOffLatitude,
+      'dropOffLongitude': ?dropOffLongitude,
       'updatedAt': FieldValue.serverTimestamp(),
     };
     String? photoUrl;
@@ -322,33 +376,110 @@ class FirebaseService {
         throw ArgumentError('Profile photos must be smaller than 5 MiB.');
       }
       final extension = profilePhotoExtension.toLowerCase();
-      final contentType = switch (extension) {
-        'jpg' || 'jpeg' => 'image/jpeg',
-        'png' => 'image/png',
-        'gif' => 'image/gif',
-        'webp' => 'image/webp',
-        _ => throw ArgumentError('Choose a JPG, PNG, GIF, or WEBP image.'),
-      };
-      final ref = storage.ref('users/$uid/profile/profile_image');
-      await ref.putData(
-        profilePhoto,
-        SettableMetadata(contentType: contentType),
+      if (!MediaService.isImageExtension(extension)) {
+        throw ArgumentError('Choose a JPG, PNG, GIF, or WEBP image.');
+      }
+      photoUrl = await MediaService.upload(
+        storagePath: 'users/$uid/profile/profile_image',
+        mediaId: 'profile_$uid',
+        bytes: profilePhoto,
+        extension: extension,
       );
-      photoUrl = await ref.getDownloadURL();
-      values['profilePhotoPath'] = ref.fullPath;
+      values['profilePhotoPath'] = 'users/$uid/profile/profile_image';
       values['profilePhotoUrl'] = photoUrl;
     }
     await db.collection('users').doc(uid).set(values, SetOptions(merge: true));
     return photoUrl;
   }
 
-  static Future<List<AppUser>> loadApprovedProviders() async {
+  // ---------------------------------------------------------------------
+  // Public profiles: the only part of an account other users can see
+  // (username, photo, role, verified check, member since, drop-off pin).
+  // Full name, phone, address, email and documents stay private.
+  // ---------------------------------------------------------------------
+
+  static Map<String, dynamic> _publicProfileData(AppUser user) => {
+    'uid': user.firebaseUid,
+    'username': user.username,
+    'role': user.role.name,
+    'photoUrl': user.profilePhotoUrl,
+    'verified': user.status == AccountStatus.approved,
+    'dropOffLatitude': user.dropOffLatitude,
+    'dropOffLongitude': user.dropOffLongitude,
+    'memberSince': Timestamp.fromDate(user.createdAt),
+    'updatedAt': FieldValue.serverTimestamp(),
+  };
+
+  /// Writes the public profile of [user]. Called when the user signs in or
+  /// edits the profile, and by the admin when the status changes.
+  static Future<void> syncPublicProfile(AppUser user) async {
+    final uid = user.firebaseUid;
+    if (uid == null || user.role == UserRole.admin) return;
+    try {
+      await db
+          .collection('publicProfiles')
+          .doc(uid)
+          .set(_publicProfileData(user));
+    } catch (error) {
+      debugPrint('Public profile sync failed: $error');
+    }
+  }
+
+  /// Admin only: creates or refreshes the public profiles of all accounts,
+  /// so accounts made before this update appear in the directory.
+  static Future<void> syncPublicProfiles(Iterable<AppUser> users) async {
+    var batch = db.batch();
+    var count = 0;
+    for (final user in users) {
+      final uid = user.firebaseUid;
+      if (uid == null || user.role == UserRole.admin) continue;
+      batch.set(
+        db.collection('publicProfiles').doc(uid),
+        _publicProfileData(user),
+      );
+      if (++count % 400 == 0) {
+        await batch.commit();
+        batch = db.batch();
+      }
+    }
+    if (count % 400 != 0) await batch.commit();
+  }
+
+  static Future<void> deletePublicProfile(String uid) =>
+      db.collection('publicProfiles').doc(uid).delete();
+
+  /// Verified (approved) households, collectors and junk shops.
+  static Future<List<AppUser>> loadPublicProfiles() async {
     final snapshot = await db
-        .collection('users')
-        .where('role', whereIn: ['collector', 'junkShop'])
-        .where('status', isEqualTo: AccountStatus.approved.name)
+        .collection('publicProfiles')
+        .where('verified', isEqualTo: true)
         .get();
-    return snapshot.docs.map(_appUserFromDoc).toList();
+    return snapshot.docs.map(_appUserFromPublic).toList();
+  }
+
+  static AppUser _appUserFromPublic(
+    QueryDocumentSnapshot<Map<String, dynamic>> doc,
+  ) {
+    final data = doc.data();
+    final username = (data['username'] as String?) ?? 'user';
+    return AppUser(
+      firebaseUid: doc.id,
+      // Other users only ever see the username.
+      fullName: username,
+      username: username,
+      password: '',
+      role: UserRole.values.firstWhere(
+        (value) => value.name == data['role'],
+        orElse: () => UserRole.household,
+      ),
+      profilePhotoUrl: data['photoUrl'] as String?,
+      status: data['verified'] == true
+          ? AccountStatus.approved
+          : AccountStatus.pending,
+      dropOffLatitude: (data['dropOffLatitude'] as num?)?.toDouble(),
+      dropOffLongitude: (data['dropOffLongitude'] as num?)?.toDouble(),
+      createdAt: _timestampDate(data['memberSince']),
+    );
   }
 
   static Future<List<Rating>> loadRatings() async {
@@ -442,11 +573,16 @@ class FirebaseService {
   /// FIX: the rules require names/usernames/roles to match the user
   /// documents exactly, so read them from Firestore instead of trusting the
   /// local AppUser objects (which can be stale or built from offer data).
+  /// Saves a rating. Allowed only after a finished pickup between the two
+  /// accounts ([postId] is that collection), in both directions: households
+  /// rate collectors and junk shops, and they rate households back.
+  /// Only usernames are stored, so reviews never show a full name.
   static Future<void> saveRating({
     required AppUser from,
     required AppUser to,
     required int stars,
     required String comment,
+    required String postId,
   }) async {
     final fromUid = auth.currentUser?.uid;
     final toUid = to.firebaseUid;
@@ -457,17 +593,14 @@ class FirebaseService {
     }
     final snaps = await Future.wait([
       db.collection('users').doc(fromUid).get(),
-      db.collection('users').doc(toUid).get(),
+      db.collection('publicProfiles').doc(toUid).get(),
     ]);
     final me = snaps[0].data();
     final target = snaps[1].data();
     if (me == null || target == null) {
       throw StateError('Could not load the account details for this rating.');
     }
-    if (target['role'] != 'collector' && target['role'] != 'junkShop') {
-      throw StateError('Only collectors and junk shops can be rated.');
-    }
-    if (target['status'] != 'approved') {
+    if (target['verified'] != true) {
       throw StateError('This account is not active, so it cannot be rated.');
     }
     await db
@@ -477,13 +610,14 @@ class FirebaseService {
         .doc(fromUid)
         .set({
           'fromUid': fromUid,
-          'fromName': me['fullName'],
+          'fromName': me['username'],
           'fromUsername': me['username'],
           'fromRole': me['role'],
           'toUid': toUid,
-          'toName': target['fullName'],
+          'toName': target['username'],
           'toUsername': target['username'],
           'toRole': target['role'],
+          'postId': postId,
           'stars': stars,
           'comment': comment,
           'createdAt': FieldValue.serverTimestamp(),
@@ -619,6 +753,9 @@ class FirebaseService {
       phone: (data['phone'] as String?) ?? '',
       address: (data['address'] as String?) ?? '',
       profilePhotoUrl: data['profilePhotoUrl'] as String?,
+      dropOffLatitude: (data['dropOffLatitude'] as num?)?.toDouble(),
+      dropOffLongitude: (data['dropOffLongitude'] as num?)?.toDouble(),
+      emailVerified: data['emailVerified'] == true,
       status: AccountStatus.values.firstWhere(
         (value) => value.name == data['status'],
         orElse: () => AccountStatus.pending,
@@ -685,6 +822,8 @@ class FirebaseService {
       refs[usernameRef.path] = usernameRef;
     }
     refs[userRef.path] = userRef;
+    final publicRef = db.collection('publicProfiles').doc(uid);
+    refs[publicRef.path] = publicRef;
 
     final all = refs.values.toList();
     for (var i = 0; i < all.length; i += 400) {
@@ -709,26 +848,22 @@ class FirebaseService {
     final extension = document.extension.isEmpty ? 'bin' : document.extension;
     final path =
         'users/$uid/verification/${key}_${DateTime.now().microsecondsSinceEpoch}.$extension';
-    final ref = storage.ref(path);
-    await ref.putData(
-      document.bytes,
-      SettableMetadata(contentType: _contentType(document.extension)),
+    // Falls back to Firestore (private, admin + owner only) when Firebase
+    // Storage is not available on the free plan.
+    final url = await MediaService.upload(
+      storagePath: path,
+      mediaId: 'doc_${uid}_$key',
+      bytes: document.bytes,
+      extension: extension,
+      private: true,
     );
     output['${key}DocumentName'] = document.name;
     output['${key}DocumentPath'] = path;
-    output['${key}DocumentUrl'] = await ref.getDownloadURL();
+    output['${key}DocumentUrl'] = url;
     output['${key}DocumentSize'] = document.bytes.length;
   }
 
-  static String _contentType(String extension) => switch (extension) {
-    'jpg' || 'jpeg' => 'image/jpeg',
-    'png' => 'image/png',
-    'pdf' => 'application/pdf',
-    'doc' => 'application/msword',
-    'docx' =>
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    _ => 'application/octet-stream',
-  };
+
 
   static UploadedDoc? _uploadedDocFromData(
     Map<String, dynamic> data,

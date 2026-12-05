@@ -18,29 +18,60 @@ class MyFeedbackPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = context.watch<AppProvider>();
     final me = app.currentUser;
-    final reviews = me == null
+    final isProvider =
+        me?.role == UserRole.collector || me?.role == UserRole.junkShop;
+    bool isMine(AppUser u) =>
+        me != null && u.firebaseUid != null && u.firebaseUid == me.firebaseUid;
+    final received = me == null
         ? <Rating>[]
-        : app.ratings.where((r) => r.from == me).toList().reversed.toList();
+        : (app.ratings.where((r) => isMine(r.to)).toList()
+            ..sort((a, b) => b.createdAt.compareTo(a.createdAt)));
+    final given = me == null
+        ? <Rating>[]
+        : (app.ratings.where((r) => isMine(r.from)).toList()
+            ..sort((a, b) => b.createdAt.compareTo(a.createdAt)));
     final reports = me == null
         ? <UserReport>[]
         : app.reportsBy(me).reversed.toList();
 
     return DefaultTabController(
-      length: 2,
-      initialIndex: initialTab,
+      length: 3,
+      initialIndex: initialTab.clamp(0, 2),
       child: Scaffold(
         appBar: HeaderAppBar(
           title: const Text('Reviews & Reports'),
           bottom: const TabBar(
             tabs: [
-              Tab(text: 'My reviews'),
+              Tab(text: 'About me'),
+              Tab(text: 'I gave'),
               Tab(text: 'My reports'),
             ],
           ),
         ),
         body: TabBarView(
           children: [
-            _reviewList(context, reviews),
+            _reviewList(
+              context,
+              received,
+              showFrom: true,
+              emptyText: isProvider
+                  ? 'Ratings from households you collected from will appear '
+                        'here. Households can rate you after a finished pickup.'
+                  : 'Ratings from collectors and junk shops that picked up '
+                        'your recyclables will appear here.',
+            ),
+            _reviewList(
+              context,
+              given,
+              showFrom: false,
+              emptyText: isProvider
+                  ? 'Ratings you give to households will appear here. You '
+                        'can rate a household after a finished pickup, from '
+                        'My Jobs > History.'
+                  : 'Ratings you give to collectors and junk shops will '
+                        'appear here. You can rate them after a finished '
+                        'pickup, from History.',
+            ),
             _reportList(context, reports),
           ],
         ),
@@ -70,18 +101,38 @@ class MyFeedbackPage extends StatelessWidget {
     );
   }
 
-  Widget _reviewList(BuildContext context, List<Rating> reviews) {
+  Widget _reviewList(
+    BuildContext context,
+    List<Rating> reviews, {
+    required bool showFrom,
+    required String emptyText,
+  }) {
     if (reviews.isEmpty) {
       return _empty(
         context,
         Icons.star_outline_rounded,
         'No reviews yet',
-        'Ratings you give to collectors and junk shops will appear here.',
+        emptyText,
       );
     }
+    final avg =
+        reviews.fold<int>(0, (total, r) => total + r.stars) / reviews.length;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (showFrom)
+          Card(
+            margin: const EdgeInsets.only(bottom: 12),
+            child: ListTile(
+              leading: const Icon(Icons.star_rounded, color: Color(0xFFF5A623)),
+              title: Text(
+                '${avg.toStringAsFixed(1)} average from ${reviews.length} '
+                'review${reviews.length == 1 ? '' : 's'}',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+              subtitle: StarDisplay(value: avg),
+            ),
+          ),
         for (final r in reviews)
           Card(
             margin: const EdgeInsets.only(bottom: 10),
@@ -89,17 +140,21 @@ class MyFeedbackPage extends StatelessWidget {
               onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) => ProviderProfilePage(provider: r.to),
+                  builder: (_) =>
+                      PublicProfilePage(user: showFrom ? r.from : r.to),
                 ),
               ),
               title: Text(
-                r.to.fullName,
+                showFrom ? '@${r.from.username}' : '@${r.to.username}',
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
               subtitle: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('${r.to.role.label} • ${timeAgo(r.createdAt)}'),
+                  Text(
+                    '${(showFrom ? r.from : r.to).role.label} • '
+                    '${timeAgo(r.createdAt)}',
+                  ),
                   const SizedBox(height: 4),
                   StarDisplay(value: r.stars.toDouble()),
                   if (r.comment.isNotEmpty) ...[
@@ -122,7 +177,7 @@ class MyFeedbackPage extends StatelessWidget {
         context,
         Icons.flag_outlined,
         'No reports filed',
-        'If something goes wrong, you can report a collector or junk shop from their profile. Reports are private.',
+        'If something goes wrong, you can report a user from their profile. Reports are private.',
       );
     }
     return ListView(
@@ -149,7 +204,7 @@ class MyFeedbackPage extends StatelessWidget {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'About: ${r.reported.fullName} (${r.reported.role.label})',
+                    'About: @${r.reported.username} (${r.reported.role.label})',
                   ),
                   if (r.details.isNotEmpty) ...[
                     const SizedBox(height: 4),

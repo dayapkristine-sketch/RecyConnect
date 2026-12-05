@@ -12,14 +12,15 @@ import '../../models/recyclable_post.dart';
 import '../../models/user_model.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/launch_helper.dart';
+import '../../utils/location_helper.dart';
 import '../../widgets/cancel_reason_dialog.dart';
 import '../../widgets/header_background.dart';
 import '../../widgets/osm_map.dart';
 import '../../widgets/post_widgets.dart';
+import '../../widgets/rating_widgets.dart';
 import '../../widgets/refresh_widgets.dart';
 import '../../widgets/service_tile.dart';
 import '../../widgets/theme_toggle.dart';
-import '../auth/logout_loading_page.dart';
 import '../shared/location_picker_page.dart';
 import '../shared/my_feedback_page.dart';
 import '../shared/notifications_page.dart';
@@ -27,7 +28,9 @@ import '../shared/provider_profile_page.dart';
 import '../shared/post_chat_page.dart';
 import '../shared/offers_page.dart';
 import '../shared/communication_page.dart';
-import '../shared/edit_profile_page.dart';
+import '../shared/account_menu.dart';
+import '../../utils/barangays.dart';
+import '../../widgets/location_banner.dart';
 
 class HouseholdDashboard extends StatefulWidget {
   const HouseholdDashboard({super.key});
@@ -46,6 +49,7 @@ class _HouseholdDashboardState extends State<HouseholdDashboard> {
     return Scaffold(
       body: Column(
         children: [
+          const LocationRequiredBanner(),
           const SyncErrorBanner(),
           Expanded(
             child: AppRefresh(
@@ -57,7 +61,7 @@ class _HouseholdDashboardState extends State<HouseholdDashboard> {
                   // after posting, jump to History
                   _PostTab(onPosted: () => _go(3)),
                   const _HistoryTab(),
-                  const _ProfileTab(),
+                  const AccountMenuTab(),
                 ],
               ),
             ),
@@ -85,7 +89,7 @@ class _HouseholdDashboardState extends State<HouseholdDashboard> {
             _nav(1, Icons.groups_rounded, 'Collectors'),
             const SizedBox(width: 72), // space for the center Post button
             _nav(3, Icons.history_rounded, 'History'),
-            _nav(4, Icons.person_rounded, 'Profile'),
+            _nav(4, Icons.menu_rounded, 'Menu'),
           ],
         ),
       ),
@@ -128,8 +132,8 @@ class _HomeTab extends StatelessWidget {
   final ValueChanged<int> onNavigate;
 
   static const _cardColors = [
-    Color(0xFF2E7D32),
-    Color(0xFF00796B),
+    Color(0xFF0F9D8F),
+    Color(0xFF2563EB),
     Color(0xFF455A64),
     Color(0xFF6A4C93),
     Color(0xFFB26A00),
@@ -587,61 +591,28 @@ class _DirectoryTabState extends State<_DirectoryTab> {
     final q = _query.trim().toLowerCase();
     final list = app
         .providers(role: _role, topFirst: _topFirst)
-        .where(
-          (u) =>
-              q.isEmpty ||
-              u.fullName.toLowerCase().contains(q) ||
-              u.address.toLowerCase().contains(q),
-        )
+        .where((u) => q.isEmpty || u.username.toLowerCase().contains(q))
         .toList();
+    final onMap = list.where((u) => u.hasDropOff).toList();
 
     return ListView(
       padding: EdgeInsets.zero,
       children: [
         const ScreenHeader(
           title: 'Collectors & Shops',
-          subtitle: 'Check ratings before you arrange a pickup',
+          subtitle: 'Choose who collects, or bring materials to a shop yourself',
         ),
         Padding(
           padding: const EdgeInsets.all(20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                height: 150,
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  color: AppTheme.softGreen(context),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.map_outlined,
-                      size: 44,
-                      color: AppTheme.brand(context),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Map Preview',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    Text(
-                      'OpenStreetMap will be integrated here.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.muted(context),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              _DropOffMap(providers: onMap),
               const SizedBox(height: 16),
               TextField(
                 onChanged: (v) => setState(() => _query = v),
                 decoration: const InputDecoration(
-                  hintText: 'Search by name or address',
+                  hintText: 'Search by username',
                   prefixIcon: Icon(Icons.search),
                 ),
               ),
@@ -739,6 +710,87 @@ class _DirectoryTabState extends State<_DirectoryTab> {
   );
 }
 
+/// Map of collectors' and junk shops' public drop-off points. Tap a pin to
+/// open the profile; from there the household gets directions.
+class _DropOffMap extends StatelessWidget {
+  const _DropOffMap({required this.providers});
+  final List<AppUser> providers;
+
+  @override
+  Widget build(BuildContext context) {
+    final points = [
+      for (final u in providers) LatLng(u.dropOffLatitude!, u.dropOffLongitude!),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: SizedBox(
+            height: 220,
+            child: FlutterMap(
+              options: MapOptions(
+                initialCenter: oroquietaCenter,
+                initialZoom: 13.5,
+                initialCameraFit: points.length >= 2
+                    ? CameraFit.coordinates(
+                        coordinates: points,
+                        padding: const EdgeInsets.all(40),
+                        maxZoom: 16,
+                      )
+                    : null,
+                interactionOptions: const InteractionOptions(
+                  flags: InteractiveFlag.pinchZoom | InteractiveFlag.drag,
+                ),
+              ),
+              children: [
+                osmTileLayer(),
+                MarkerLayer(
+                  markers: [
+                    for (final u in providers)
+                      Marker(
+                        point: LatLng(u.dropOffLatitude!, u.dropOffLongitude!),
+                        width: 44,
+                        height: 44,
+                        alignment: Alignment.topCenter,
+                        child: GestureDetector(
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => PublicProfilePage(user: u),
+                            ),
+                          ),
+                          child: Tooltip(
+                            message: '@${u.username}',
+                            child: pinIcon(
+                              color: u.role == UserRole.junkShop
+                                  ? const Color(0xFFB26A00)
+                                  : AppTheme.green,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                osmAttribution(),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          providers.isEmpty
+              ? 'No drop-off points pinned yet. Collectors and junk shops can '
+                    'add theirs in Edit profile.'
+              : 'Teal pins are collectors, orange pins are junk shops. Tap a '
+                    'pin to see ratings and get directions.',
+          style: TextStyle(fontSize: 12, color: AppTheme.muted(context)),
+        ),
+      ],
+    );
+  }
+}
+
 // =====================================================================
 // POST TAB (saves to PostStore, with OpenStreetMap location pinning)
 // =====================================================================
@@ -765,6 +817,7 @@ class _PostTabState extends State<_PostTab> {
   DateTime? _date;
   TimeOfDay? _time;
   LatLng? _pin;
+  String? _barangay;
   bool _pinMissing = false;
   Uint8List? _photo;
   bool _askPrice = true;
@@ -776,7 +829,10 @@ class _PostTabState extends State<_PostTab> {
   void initState() {
     super.initState();
     final addr = context.read<AppProvider>().currentUser?.address;
-    if (addr != null) _areaController.text = addr;
+    if (addr != null) {
+      _areaController.text = addr;
+      _barangay = guessBarangay(addr);
+    }
   }
 
   @override
@@ -918,6 +974,7 @@ class _PostTabState extends State<_PostTab> {
         unit: unit,
         location: _pin!,
         address: _areaController.text.trim(),
+        barangay: _barangay ?? '',
         scheduleLabel: label,
         scheduledAt: when,
         notes: _notesController.text.trim(),
@@ -1222,19 +1279,39 @@ class _PostTabState extends State<_PostTab> {
                     ),
                   ),
                 const SizedBox(height: 16),
-                _label('Barangay / Area (shown to collectors)'),
+                _label('Barangay (the only location collectors see)'),
+                DropdownButtonFormField<String>(
+                  initialValue: _barangay,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.location_city_outlined),
+                    hintText: 'Choose your barangay',
+                  ),
+                  items: [
+                    for (final b in kOroquietaBarangays)
+                      DropdownMenuItem(value: b, child: Text(b)),
+                  ],
+                  onChanged: (v) => setState(() => _barangay = v),
+                  validator: (v) =>
+                      v == null ? 'Please choose your barangay.' : null,
+                ),
+                const SizedBox(height: 16),
+                _label('House address / landmark (private)'),
                 TextFormField(
                   controller: _areaController,
                   decoration: const InputDecoration(
-                    hintText: 'e.g. Brgy. Poblacion I',
-                    prefixIcon: Icon(Icons.location_city_outlined),
+                    hintText: 'e.g. Purok 3, near the chapel',
+                    prefixIcon: Icon(Icons.home_outlined),
+                    helperText:
+                        'Shown only to the collector or junk shop whose offer you accept.',
+                    helperMaxLines: 2,
                   ),
                   validator: (v) => v == null || v.trim().isEmpty
-                      ? 'Please enter your barangay or area.'
+                      ? 'Please enter your address or a landmark.'
                       : null,
                 ),
                 const SizedBox(height: 16),
-                _label('Pin Pickup Location on Map'),
+                _label('Pin your house on the map (private)'),
                 _pinCard(context),
                 const SizedBox(height: 16),
                 _label('Preferred Pickup Schedule'),
@@ -1600,9 +1677,23 @@ class _HouseholdPostCardState extends State<_HouseholdPostCard> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          post.acceptedOffer!.collectorName,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        InkWell(
+                          onTap: () => openPublicProfile(
+                            context,
+                            uid: post.acceptedProviderUid,
+                            username: post.acceptedOffer!.collectorUsername,
+                            role: post.acceptedOffer!.isJunkShop
+                                ? UserRole.junkShop
+                                : UserRole.collector,
+                          ),
+                          child: Text(
+                            '${post.acceptedOffer!.collectorName} '
+                            '(@${post.acceptedOffer!.collectorUsername})',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              decoration: TextDecoration.underline,
+                            ),
+                          ),
                         ),
                         Text(
                           '${post.acceptedOffer!.collectorPhone}  •  ${post.acceptedOffer!.label}',
@@ -1630,6 +1721,28 @@ class _HouseholdPostCardState extends State<_HouseholdPostCard> {
                 ),
                 icon: const Icon(Icons.chat_outlined),
                 label: const Text('Message collector'),
+              ),
+            ],
+
+            // ----- finished pickup: rating is unlocked now
+            if ((post.status == PostStatus.collected ||
+                    post.status == PostStatus.sold) &&
+                post.acceptedProviderUid != null) ...[
+              const Divider(height: 24),
+              Text(
+                'How was the pickup? Your rating helps other households.',
+                style: muted,
+              ),
+              const SizedBox(height: 6),
+              RatePickupButton(
+                otherUid: post.acceptedProviderUid,
+                username: (post.collectorUsername?.isNotEmpty ?? false)
+                    ? post.collectorUsername!
+                    : (post.acceptedOffer?.collectorUsername ?? 'collector'),
+                role: post.acceptedOffer?.isJunkShop == true
+                    ? UserRole.junkShop
+                    : UserRole.collector,
+                postId: post.id,
               ),
             ],
 
@@ -1662,210 +1775,6 @@ class _HouseholdPostCardState extends State<_HouseholdPostCard> {
               ],
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-// =====================================================================
-// PROFILE TAB
-// =====================================================================
-class _ProfileTab extends StatelessWidget {
-  const _ProfileTab();
-
-  @override
-  Widget build(BuildContext context) {
-    final app = context.watch<AppProvider>();
-    final user = app.currentUser;
-
-    return ListView(
-      padding: EdgeInsets.zero,
-      children: [
-        const ScreenHeader(title: 'My Profile'),
-        Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            children: [
-              CircleAvatar(
-                radius: 42,
-                backgroundColor: AppTheme.softGreen(context),
-                backgroundImage: user?.profilePhotoUrl == null
-                    ? null
-                    : NetworkImage(user!.profilePhotoUrl!),
-                child: user?.profilePhotoUrl == null
-                    ? Icon(
-                        Icons.person,
-                        size: 48,
-                        color: AppTheme.brand(context),
-                      )
-                    : null,
-              ),
-              const SizedBox(height: 14),
-              Text(
-                user?.fullName ?? 'Household User',
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              Text(
-                'Household Account',
-                style: TextStyle(color: AppTheme.muted(context)),
-              ),
-              const SizedBox(height: 22),
-              Card(
-                margin: const EdgeInsets.only(bottom: 10),
-                child: ListTile(
-                  leading: Icon(
-                    Icons.edit_outlined,
-                    color: AppTheme.brand(context),
-                  ),
-                  title: const Text('Edit profile'),
-                  subtitle: const Text('Update your name, phone and address'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const EditProfilePage()),
-                  ),
-                ),
-              ),
-              _ProfileInfo(
-                icon: Icons.person_outline,
-                label: 'Full Name',
-                value: user?.fullName ?? 'Not available',
-              ),
-              _ProfileInfo(
-                icon: Icons.account_circle_outlined,
-                label: 'Username',
-                value: user?.username ?? 'Not available',
-              ),
-              _ProfileInfo(
-                icon: Icons.email_outlined,
-                label: 'Email',
-                value: user?.email ?? 'Not provided',
-              ),
-              _ProfileInfo(
-                icon: Icons.phone_outlined,
-                label: 'Phone Number',
-                value: (user?.phone.isNotEmpty ?? false)
-                    ? user!.phone
-                    : 'Not provided',
-              ),
-              _ProfileInfo(
-                icon: Icons.location_on_outlined,
-                label: 'Address',
-                value: (user?.address.isNotEmpty ?? false)
-                    ? user!.address
-                    : 'Not provided',
-              ),
-              Card(
-                margin: const EdgeInsets.only(bottom: 10),
-                child: ListTile(
-                  leading: Icon(
-                    Icons.star_outline_rounded,
-                    color: AppTheme.brand(context),
-                  ),
-                  title: const Text('My reviews & reports'),
-                  subtitle: Text(
-                    'Ratings you gave and reports you filed',
-                    style: TextStyle(color: AppTheme.muted(context)),
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const MyFeedbackPage()),
-                  ),
-                ),
-              ),
-              Card(
-                margin: const EdgeInsets.only(bottom: 16),
-                child: SwitchListTile(
-                  secondary: Icon(
-                    Icons.dark_mode_outlined,
-                    color: AppTheme.brand(context),
-                  ),
-                  title: const Text('Dark mode'),
-                  value: app.isDarkMode,
-                  onChanged: (_) => app.toggleTheme(),
-                ),
-              ),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: () async {
-                    final shouldLogout = await showDialog<bool>(
-                      context: context,
-                      builder: (dialogContext) => AlertDialog(
-                        title: const Text('Log out?'),
-                        content: const Text(
-                          'You can sign back in to continue coordinating collections.',
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () =>
-                                Navigator.pop(dialogContext, false),
-                            child: const Text('Cancel'),
-                          ),
-                          FilledButton(
-                            onPressed: () => Navigator.pop(dialogContext, true),
-                            child: const Text('Log out'),
-                          ),
-                        ],
-                      ),
-                    );
-                    if (shouldLogout != true || !context.mounted) return;
-                    Navigator.pushAndRemoveUntil(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const LogoutLoadingPage(),
-                      ),
-                      (route) => false,
-                    );
-                  },
-                  icon: const Icon(Icons.logout),
-                  label: const Text('Log Out'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.red,
-                    side: const BorderSide(color: Colors.red),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _ProfileInfo extends StatelessWidget {
-  const _ProfileInfo({
-    required this.icon,
-    required this.label,
-    required this.value,
-  });
-  final IconData icon;
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: ListTile(
-        leading: Icon(icon, color: AppTheme.brand(context)),
-        title: Text(
-          label,
-          style: TextStyle(fontSize: 12, color: AppTheme.muted(context)),
-        ),
-        subtitle: Text(
-          value,
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            color: Theme.of(context).colorScheme.onSurface,
-          ),
         ),
       ),
     );

@@ -6,6 +6,7 @@ import '../../models/recyclable_post.dart';
 import '../../providers/app_provider.dart';
 import '../../providers/post_store.dart';
 import '../../widgets/header_background.dart';
+import '../../services/media_service.dart';
 
 class PostChatPage extends StatefulWidget {
   const PostChatPage({super.key, required this.post, this.recipientUsername});
@@ -173,8 +174,8 @@ class _PostChatPageState extends State<PostChatPage> {
                                 Text(message.text),
                                 if (message.photoUrl != null) ...[
                                   const SizedBox(height: 8),
-                                  Image.network(
-                                    message.photoUrl!,
+                                  Image(
+                                    image: appImageProvider(message.photoUrl!),
                                     width: 220,
                                     height: 160,
                                     fit: BoxFit.cover,

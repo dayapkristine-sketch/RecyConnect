@@ -15,6 +15,7 @@ import '../../widgets/osm_map.dart';
 import '../../widgets/post_widgets.dart';
 import 'route_map_page.dart';
 import 'post_chat_page.dart';
+import '../../services/media_service.dart';
 
 class RequestDetailsPage extends StatefulWidget {
   const RequestDetailsPage({super.key, required this.post, required this.loc});
@@ -171,8 +172,8 @@ class _RequestDetailsPageState extends State<RequestDetailsPage> {
                       width: double.infinity,
                       fit: BoxFit.cover,
                     )
-                  : Image.network(
-                      post.photoUrl!,
+                  : Image(
+                      image: appImageProvider(post.photoUrl!),
                       height: 200,
                       width: double.infinity,
                       fit: BoxFit.cover,
@@ -199,9 +200,14 @@ class _RequestDetailsPageState extends State<RequestDetailsPage> {
             ],
           ),
           const SizedBox(height: 16),
-          _row(Icons.near_me_outlined, 'Distance', fmtKm(km)),
+          if (revealed)
+            _row(Icons.near_me_outlined, 'Distance', fmtKm(km)),
           _row(Icons.schedule, 'Schedule', post.scheduleLabel),
-          _row(Icons.place_outlined, 'Area', post.address),
+          _row(
+            Icons.place_outlined,
+            revealed ? 'Address' : 'Barangay',
+            post.address,
+          ),
           _row(
             Icons.event_note_outlined,
             'Posted',
@@ -217,7 +223,7 @@ class _RequestDetailsPageState extends State<RequestDetailsPage> {
             _row(Icons.star_rounded, 'Value', 'High-value material'),
           if (post.notes.isNotEmpty)
             _row(Icons.notes_outlined, 'Notes', post.notes),
-          if (!widget.loc.isReal)
+          if (revealed && !widget.loc.isReal)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Text(
@@ -226,15 +232,26 @@ class _RequestDetailsPageState extends State<RequestDetailsPage> {
               ),
             ),
           const SizedBox(height: 6),
-          _mapPreview(revealed),
-          const SizedBox(height: 6),
-          Text(
-            revealed
-                ? 'Exact pickup pin.'
-                : 'Approximate area only. The exact pin and contact details '
-                      'appear after the household accepts your offer.',
-            style: TextStyle(fontSize: 12, color: AppTheme.muted(context)),
-          ),
+          if (revealed) ...[
+            _mapPreview(true),
+            const SizedBox(height: 6),
+            Text(
+              'Exact pickup pin. Use Navigate for the route guide, and '
+              'download the map there if the area has no signal.',
+              style: TextStyle(fontSize: 12, color: AppTheme.muted(context)),
+            ),
+          ] else
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.lock_outline),
+                title: Text(post.address),
+                subtitle: const Text(
+                  'For the household\'s safety, only the barangay is shown. '
+                  'The exact pin, address and phone number appear after the '
+                  'household accepts your offer.',
+                ),
+              ),
+            ),
           const SizedBox(height: 20),
 
           if (me != null &&

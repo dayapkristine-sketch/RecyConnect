@@ -10,10 +10,18 @@ import '../../widgets/header_background.dart';
 /// Opens a full-screen OpenStreetMap. Tap to drop the pin, then "Confirm Pin".
 /// Returns the chosen [LatLng] via Navigator.pop. Use readOnly to just view.
 class LocationPickerPage extends StatefulWidget {
-  const LocationPickerPage({super.key, this.initial, this.readOnly = false});
+  const LocationPickerPage({
+    super.key,
+    this.initial,
+    this.readOnly = false,
+    this.title,
+    this.hint,
+  });
 
   final LatLng? initial;
   final bool readOnly;
+  final String? title;
+  final String? hint;
 
   @override
   State<LocationPickerPage> createState() => _LocationPickerPageState();
@@ -75,7 +83,8 @@ class _LocationPickerPageState extends State<LocationPickerPage> {
     return Scaffold(
       appBar: HeaderAppBar(
         title: Text(
-          widget.readOnly ? 'Pinned Location' : 'Pin Pickup Location',
+          widget.title ??
+              (widget.readOnly ? 'Pinned Location' : 'Pin Pickup Location'),
         ),
       ),
       body: Stack(
@@ -177,8 +186,9 @@ class _LocationPickerPageState extends State<LocationPickerPage> {
             if (!widget.readOnly) ...[
               const SizedBox(height: 4),
               Text(
-                'Zoom in and tap your house or the exact spot for pickup. '
-                'Tap again to move the pin.',
+                widget.hint ??
+                    'Zoom in and tap your house or the exact spot for pickup. '
+                        'Tap again to move the pin.',
                 style: TextStyle(fontSize: 12, color: AppTheme.muted(context)),
               ),
               const SizedBox(height: 12),

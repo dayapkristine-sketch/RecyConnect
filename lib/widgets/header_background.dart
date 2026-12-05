@@ -14,7 +14,7 @@ class HeaderBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Light status-bar icons so the clock/battery stay visible on green.
+    // Light status-bar icons so the clock/battery stay visible on teal.
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
       child: ClipRRect(
@@ -22,31 +22,38 @@ class HeaderBackground extends StatelessWidget {
         child: Stack(
           children: [
             Positioned.fill(
-              child: Image.asset(
-                'assets/images/green_envi.jpg',
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Container(
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [Color(0xFF14573A), Color(0xFF238B45)],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
+              child: Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Color(0xFF0B6E65), Color(0xFF0F9D8F), Color(0xFF14B8A6)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
                   ),
                 ),
               ),
             ),
-            Positioned.fill(
+            // Soft recycling-circle shapes instead of the old leaf photo.
+            Positioned(
+              right: -40,
+              top: -30,
               child: Container(
+                width: 160,
+                height: 160,
                 decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      const Color(0xFF14573A).withValues(alpha: 0.68),
-                      const Color(0xFF238B45).withValues(alpha: 0.48),
-                    ],
-                  ),
+                  shape: BoxShape.circle,
+                  color: Colors.white.withValues(alpha: 0.08),
+                ),
+              ),
+            ),
+            Positioned(
+              left: -30,
+              bottom: -50,
+              child: Container(
+                width: 120,
+                height: 120,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white.withValues(alpha: 0.06),
                 ),
               ),
             ),

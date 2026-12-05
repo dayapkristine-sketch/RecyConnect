@@ -1,11 +1,17 @@
+import 'dart:io';
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_map_cache/flutter_map_cache.dart';
+import 'package:http/http.dart' as http;
 import 'package:http_cache_file_store/http_cache_file_store.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
 
 dynamic _mapTileStore;
+String? _offlineTileDir;
 
 /// Initializes a persistent tile cache so previously viewed map areas remain
 /// available after the app restarts or the device loses connectivity.
@@ -14,6 +20,7 @@ Future<void> initializeOfflineMapCache() async {
   try {
     final directory = await getApplicationDocumentsDirectory();
     _mapTileStore = FileCacheStore('${directory.path}/recyconnect_map_tiles');
+    _offlineTileDir = '${directory.path}/recyconnect_offline_tiles';
   } catch (_) {
     // The map can still use the network provider if a local cache is
     // unavailable. Startup should not be blocked by an optional feature.
@@ -25,12 +32,14 @@ Future<void> initializeOfflineMapCache() async {
 TileLayer osmTileLayer({VoidCallback? onTileError}) => TileLayer(
   urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
   userAgentPackageName: 'com.onsdg.recyconnect',
-  tileProvider: _mapTileStore == null
-      ? NetworkTileProvider()
-      : CachedTileProvider(
-          store: _mapTileStore,
-          maxStale: const Duration(days: 30),
-        ),
+  tileProvider: _OfflineFirstTileProvider(
+    _mapTileStore == null
+        ? NetworkTileProvider()
+        : CachedTileProvider(
+            store: _mapTileStore,
+            maxStale: const Duration(days: 30),
+          ),
+  ),
   errorTileCallback: onTileError == null
       ? null
       : (tile, error, stackTrace) => onTileError(),
@@ -82,4 +91,124 @@ class MapErrorBanner extends StatelessWidget {
       ),
     );
   }
+}
+
+// ---------------------------------------------------------------------------
+// Offline map download (for pickup areas without internet)
+// ---------------------------------------------------------------------------
+
+/// Uses tiles saved with [downloadOfflineArea] first, then the normal
+/// (cached) network provider.
+class _OfflineFirstTileProvider extends TileProvider {
+  _OfflineFirstTileProvider(this.inner);
+  final TileProvider inner;
+
+  @override
+  ImageProvider getImage(TileCoordinates coordinates, TileLayer options) {
+    final dir = _offlineTileDir;
+    if (!kIsWeb && dir != null) {
+      final file = File(
+        '$dir/${coordinates.z}/${coordinates.x}/${coordinates.y}.png',
+      );
+      if (file.existsSync()) return FileImage(file);
+    }
+    return inner.getImage(coordinates, options);
+  }
+
+  @override
+  void dispose() {
+    inner.dispose();
+    super.dispose();
+  }
+}
+
+bool get offlineMapsSupported => !kIsWeb;
+
+int _tileX(double lon, int z) => ((lon + 180) / 360 * (1 << z)).floor();
+
+int _tileY(double lat, int z) {
+  final r = lat * math.pi / 180;
+  return ((1 - math.log(math.tan(r) + 1 / math.cos(r)) / math.pi) /
+          2 *
+          (1 << z))
+      .floor();
+}
+
+/// Saves the map tiles around [points] (a route) for zoom 13 to 17 so the
+/// route guide works without internet. Small areas only, to respect the
+/// OpenStreetMap tile usage policy. Returns how many tiles were saved.
+Future<int> downloadOfflineArea(
+  List<LatLng> points, {
+  void Function(int done, int total)? onProgress,
+}) async {
+  final dir = _offlineTileDir;
+  if (kIsWeb || dir == null || points.isEmpty) {
+    throw UnsupportedError('Offline maps work in the Android/iOS app only.');
+  }
+  var minLat = points.first.latitude, maxLat = minLat;
+  var minLng = points.first.longitude, maxLng = minLng;
+  for (final p in points) {
+    minLat = math.min(minLat, p.latitude);
+    maxLat = math.max(maxLat, p.latitude);
+    minLng = math.min(minLng, p.longitude);
+    maxLng = math.max(maxLng, p.longitude);
+  }
+  // About 400 m of margin around the route.
+  const pad = 0.004;
+  minLat -= pad;
+  maxLat += pad;
+  minLng -= pad;
+  maxLng += pad;
+
+  final tiles = <(int, int, int)>[];
+  for (var z = 13; z <= 17; z++) {
+    final x1 = _tileX(minLng, z), x2 = _tileX(maxLng, z);
+    final y1 = _tileY(maxLat, z), y2 = _tileY(minLat, z);
+    for (var x = x1; x <= x2; x++) {
+      for (var y = y1; y <= y2; y++) {
+        tiles.add((z, x, y));
+      }
+    }
+  }
+  if (tiles.length > 600) {
+    // Very long routes: skip the most detailed zoom level.
+    tiles.removeWhere((t) => t.$1 == 17);
+  }
+  if (tiles.length > 600) {
+    throw StateError(
+      'This route is too long to download. Download it in parts, or open '
+      'it once while online so the map is cached.',
+    );
+  }
+
+  var done = 0;
+  var saved = 0;
+  final client = http.Client();
+  try {
+    for (final (z, x, y) in tiles) {
+      final file = File('$dir/$z/$x/$y.png');
+      if (!file.existsSync()) {
+        final res = await client
+            .get(
+              Uri.parse('https://tile.openstreetmap.org/$z/$x/$y.png'),
+              headers: const {
+                'User-Agent': 'RecyConnect/1.1 (com.onsdg.recyconnect)',
+              },
+            )
+            .timeout(const Duration(seconds: 15));
+        if (res.statusCode == 200) {
+          await file.parent.create(recursive: true);
+          await file.writeAsBytes(res.bodyBytes);
+          saved++;
+        }
+      } else {
+        saved++;
+      }
+      done++;
+      onProgress?.call(done, tiles.length);
+    }
+  } finally {
+    client.close();
+  }
+  return saved;
 }

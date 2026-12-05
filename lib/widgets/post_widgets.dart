@@ -9,9 +9,9 @@ Color postStatusColor(PostStatus s) {
     case PostStatus.accepted:
       return const Color(0xFFB26A00);
     case PostStatus.collected:
-      return const Color(0xFF2E7D32);
+      return const Color(0xFF0F9D8F);
     case PostStatus.sold:
-      return const Color(0xFF00796B);
+      return const Color(0xFF2563EB);
     case PostStatus.cancelled:
       return Colors.red;
   }

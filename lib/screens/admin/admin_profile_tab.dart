@@ -6,6 +6,8 @@ import '../auth/logout_loading_page.dart';
 import '../shared/edit_profile_page.dart';
 import 'admin_settings_page.dart';
 import 'admin_widgets.dart';
+import '../shared/privacy_security_page.dart';
+import 'admin_security_page.dart';
 
 class AdminProfileTab extends StatelessWidget {
   const AdminProfileTab({super.key});
@@ -76,6 +78,33 @@ class AdminProfileTab extends StatelessWidget {
                     context,
                     MaterialPageRoute(
                       builder: (_) => const AdminSettingsPage(),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.shield_outlined),
+                  title: const Text('Security & backup'),
+                  subtitle: const Text(
+                    'Security reports, data backup and restore',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const AdminSecurityPage(),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.lock_reset),
+                  title: const Text('Change password & privacy notice'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const PrivacySecurityPage(),
                     ),
                   ),
                 ),

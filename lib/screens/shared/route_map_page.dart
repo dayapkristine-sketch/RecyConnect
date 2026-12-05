@@ -7,6 +7,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/recyclable_post.dart';
 import '../../theme/app_theme.dart';
@@ -105,12 +106,96 @@ class _RouteMapPageState extends State<RouteMapPage> {
     final start = _from;
     _routedFrom = start;
     if (mounted) setState(() => _loadingRoute = true);
-    final result = await _fetchRoadRoute(start, widget.to) ?? _straight(start);
+    final road = await _fetchRoadRoute(start, widget.to);
+    if (road != null) unawaited(_saveRoute(road));
+    final result = road ?? await _savedRoute() ?? _straight(start);
     if (!mounted) return;
     setState(() {
       _route = result;
       _loadingRoute = false;
     });
+  }
+
+  // The last road route to this house is kept on the phone, so the guide
+  // still works where there is no signal.
+  String get _routeKey =>
+      'route_${widget.to.latitude.toStringAsFixed(5)}_'
+      '${widget.to.longitude.toStringAsFixed(5)}';
+
+  Future<void> _saveRoute(_RouteResult r) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _routeKey,
+        jsonEncode({
+          'm': r.meters,
+          's': r.seconds,
+          'p': [
+            for (final p in r.points) [p.latitude, p.longitude],
+          ],
+        }),
+      );
+    } catch (_) {}
+  }
+
+  Future<_RouteResult?> _savedRoute() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_routeKey);
+      if (raw == null) return null;
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      final points = [
+        for (final p in data['p'] as List<dynamic>)
+          LatLng(
+            ((p as List<dynamic>)[0] as num).toDouble(),
+            (p[1] as num).toDouble(),
+          ),
+      ];
+      return _RouteResult(
+        points,
+        (data['m'] as num).toDouble(),
+        (data['s'] as num).toDouble(),
+        true,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool _downloading = false;
+  double _downloadProgress = 0;
+
+  Future<void> _downloadOffline() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final points = [...?_route?.points, _from, widget.to];
+    setState(() {
+      _downloading = true;
+      _downloadProgress = 0;
+    });
+    try {
+      final saved = await downloadOfflineArea(
+        points,
+        onProgress: (done, total) {
+          if (mounted) setState(() => _downloadProgress = done / total);
+        },
+      );
+      final route = _route;
+      if (route != null && route.isRoad) await _saveRoute(route);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Map saved for offline use ($saved map pieces). The route guide '
+            'and your GPS location will work even without internet.',
+          ),
+        ),
+      );
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Could not download the map: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
   }
 
   _RouteResult _straight(LatLng start) {
@@ -342,6 +427,26 @@ class _RouteMapPageState extends State<RouteMapPage> {
                   onPressed: _fitRoute,
                   child: const Icon(Icons.zoom_out_map),
                 ),
+                if (offlineMapsSupported) ...[
+                  const SizedBox(height: 8),
+                  FloatingActionButton.small(
+                    heroTag: 'route-offline',
+                    tooltip: 'Download map for offline use',
+                    onPressed: _downloading ? null : _downloadOffline,
+                    child: _downloading
+                        ? SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              value: _downloadProgress == 0
+                                  ? null
+                                  : _downloadProgress,
+                            ),
+                          )
+                        : const Icon(Icons.download_for_offline_outlined),
+                  ),
+                ],
                 if (widget.fromIsReal) ...[
                   const SizedBox(height: 8),
                   FloatingActionButton.small(

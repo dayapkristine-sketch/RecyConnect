@@ -6,6 +6,7 @@ import '../../widgets/refresh_widgets.dart';
 import '../../models/user_model.dart';
 import '../../providers/app_provider.dart';
 import 'admin_user_detail_page.dart';
+import 'admin_home_tab.dart' show ApproveAllReadyCard;
 import 'admin_widgets.dart';
 
 class AdminUserList extends StatefulWidget {
@@ -31,7 +32,7 @@ class _AdminUserListState extends State<AdminUserList> {
     final app = context.watch<AppProvider>();
     final q = _query.trim().toLowerCase();
 
-    final list = app.users
+    final list = app.memberUsers
         .where((u) {
           if (widget.pendingOnly && u.status != AccountStatus.pending) {
             return false;
@@ -69,7 +70,7 @@ class _AdminUserListState extends State<AdminUserList> {
             Text(
               widget.pendingOnly
                   ? 'Review documents before approving an account.'
-                  : '${app.users.length} registered account(s)',
+                  : '${app.memberUsers.length} registered account(s)',
             ),
             const SizedBox(height: 14),
             TextField(
@@ -105,6 +106,11 @@ class _AdminUserListState extends State<AdminUserList> {
                 onSelected: (s) => setState(() => _status = s),
               ),
             const SizedBox(height: 6),
+            if (widget.pendingOnly && app.readyToApprove.isNotEmpty)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: ApproveAllReadyCard(),
+              ),
             Expanded(
               child: list.isEmpty
                   ? Center(
@@ -174,7 +180,25 @@ class _AdminUserListState extends State<AdminUserList> {
           u.fullName,
           style: const TextStyle(fontWeight: FontWeight.bold),
         ),
-        subtitle: Text('${u.role.label} • @${u.username}\n${u.phone}'),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('${u.role.label} • @${u.username}\n${u.phone}'),
+            if (u.status == AccountStatus.pending) ...[
+              const SizedBox(height: 4),
+              Builder(
+                builder: (context) {
+                  final failed = context
+                      .read<AppProvider>()
+                      .verificationChecks(u)
+                      .where((c) => !c.passed)
+                      .length;
+                  return AutoCheckChip(ready: failed == 0, failed: failed);
+                },
+              ),
+            ],
+          ],
+        ),
         isThreeLine: true,
         trailing: StatusChip(u.status),
         onTap: () => Navigator.push(

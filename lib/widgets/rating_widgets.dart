@@ -78,7 +78,7 @@ class ReportChip extends StatelessWidget {
     final color = status == ReportStatus.open
         ? Colors.orange
         : status == ReportStatus.resolved
-        ? const Color(0xFF2E9E57)
+        ? const Color(0xFF12A594)
         : Colors.blueGrey;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -101,18 +101,89 @@ class ReportChip extends StatelessWidget {
 // ---------------------------------------------------------------------
 // Rate sheet
 // ---------------------------------------------------------------------
-Future<void> showRateSheet(BuildContext context, AppUser provider) {
+/// Opens the rating sheet for [provider] (any account: a collector, a junk
+/// shop, or a household). [postId] is the finished pickup between the two
+/// accounts; ratings are only possible after one.
+Future<void> showRateSheet(
+  BuildContext context,
+  AppUser provider, {
+  required String postId,
+}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (_) => _RateSheet(provider: provider),
+    builder: (_) => _RateSheet(provider: provider, postId: postId),
   );
 }
 
+/// Rate the other side of a finished pickup ([postId]).
+Future<void> rateAfterPickup(
+  BuildContext context, {
+  required String? otherUid,
+  required String username,
+  required UserRole role,
+  required String postId,
+}) {
+  final app = context.read<AppProvider>();
+  final target =
+      app.userByUid(otherUid) ??
+      AppUser(
+        firebaseUid: otherUid,
+        fullName: username,
+        username: username,
+        password: '',
+        role: role,
+        status: AccountStatus.approved,
+      );
+  return showRateSheet(context, target, postId: postId);
+}
+
+/// "Rate" button for a finished pickup. Shows "Rated" once a rating exists.
+class RatePickupButton extends StatelessWidget {
+  const RatePickupButton({
+    super.key,
+    required this.otherUid,
+    required this.username,
+    required this.role,
+    required this.postId,
+  });
+
+  final String? otherUid;
+  final String username;
+  final UserRole role;
+  final String postId;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.watch<AppProvider>();
+    final me = app.currentUser;
+    final other = app.userByUid(otherUid);
+    final existing = me == null || other == null
+        ? null
+        : app.ratingBy(me, other);
+    return FilledButton.tonalIcon(
+      onPressed: otherUid == null
+          ? null
+          : () => rateAfterPickup(
+              context,
+              otherUid: otherUid,
+              username: username,
+              role: role,
+              postId: postId,
+            ),
+      icon: const Icon(Icons.star_rounded, color: _starColor),
+      label: Text(
+        existing == null ? 'Rate @$username' : 'Edit rating (${existing.stars}★)',
+      ),
+    );
+  }
+}
+
 class _RateSheet extends StatefulWidget {
-  const _RateSheet({required this.provider});
+  const _RateSheet({required this.provider, required this.postId});
   final AppUser provider;
+  final String postId;
 
   @override
   State<_RateSheet> createState() => _RateSheetState();
@@ -163,6 +234,7 @@ class _RateSheetState extends State<_RateSheet> {
       to: widget.provider,
       stars: _stars,
       comment: _comment.text,
+      postId: widget.postId,
     );
     if (!mounted) return;
     setState(() => _saving = false);
@@ -194,13 +266,13 @@ class _RateSheetState extends State<_RateSheet> {
             Text(
               _isUpdate
                   ? 'Update your rating'
-                  : 'Rate ${widget.provider.fullName}',
+                  : 'Rate @${widget.provider.username}',
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
             if (_isUpdate)
               Text(
-                widget.provider.fullName,
+                '@${widget.provider.username}',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -337,7 +409,7 @@ class _ReportSheetState extends State<_ReportSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Report ${widget.provider.fullName}',
+              'Report @${widget.provider.username}',
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),

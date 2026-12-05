@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../models/user_model.dart';
 import '../../providers/app_provider.dart';
 import '../../widgets/app_background.dart';
+import '../shared/privacy_security_page.dart';
 
 class RegisterPage extends StatefulWidget {
   const RegisterPage({super.key});
@@ -29,6 +30,7 @@ class _RegisterPageState extends State<RegisterPage> {
   bool _hidePassword = true;
   bool _hideConfirm = true;
   bool _accepted = false;
+  bool _privacyAccepted = false;
 
   @override
   void dispose() {
@@ -133,8 +135,8 @@ class _RegisterPageState extends State<RegisterPage> {
             : 'Attach valid ID (front + back)',
       ),
       style: OutlinedButton.styleFrom(
-        foregroundColor: const Color(0xFF4ADE80),
-        side: const BorderSide(color: Color(0xFF4ADE80)),
+        foregroundColor: const Color(0xFF5EEAD4),
+        side: const BorderSide(color: Color(0xFF5EEAD4)),
         padding: const EdgeInsets.symmetric(vertical: 14),
       ),
     );
@@ -149,8 +151,8 @@ class _RegisterPageState extends State<RegisterPage> {
         overflow: TextOverflow.ellipsis,
       ),
       style: OutlinedButton.styleFrom(
-        foregroundColor: const Color(0xFF4ADE80),
-        side: const BorderSide(color: Color(0xFF4ADE80)),
+        foregroundColor: const Color(0xFF5EEAD4),
+        side: const BorderSide(color: Color(0xFF5EEAD4)),
         padding: const EdgeInsets.symmetric(vertical: 14),
       ),
     );
@@ -161,6 +163,14 @@ class _RegisterPageState extends State<RegisterPage> {
     if (!_accepted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please confirm the information first.')),
+      );
+      return;
+    }
+    if (!_privacyAccepted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please read and agree to the Privacy Notice.'),
+        ),
       );
       return;
     }
@@ -321,7 +331,7 @@ class _RegisterPageState extends State<RegisterPage> {
                             const SizedBox(height: 14),
                             DropdownButtonFormField<UserRole>(
                               initialValue: _role,
-                              dropdownColor: const Color(0xFF203629),
+                              dropdownColor: const Color(0xFF16403C),
                               style: const TextStyle(color: Colors.white),
                               decoration: _decoration(
                                 'Account type',
@@ -348,7 +358,7 @@ class _RegisterPageState extends State<RegisterPage> {
                             const SizedBox(height: 14),
                             DropdownButtonFormField<IdType>(
                               initialValue: _idType,
-                              dropdownColor: const Color(0xFF203629),
+                              dropdownColor: const Color(0xFF16403C),
                               style: const TextStyle(color: Colors.white),
                               decoration: _decoration(
                                 'Valid ID type',
@@ -429,7 +439,7 @@ class _RegisterPageState extends State<RegisterPage> {
                             ],
                             const SizedBox(height: 4),
                             const Text(
-                              'Select the front and back together. JPG, PNG, PDF or Word (DOC/DOCX), up to 5 MB each. Files stay in memory only and are not uploaded to Firebase Storage.',
+                              'Select the front and back together. Photos (JPG/PNG) up to 5 MB, PDF or Word up to 700 KB. Only the administrator can view your documents.',
                               style: TextStyle(
                                 color: Colors.white60,
                                 fontSize: 11,
@@ -439,7 +449,7 @@ class _RegisterPageState extends State<RegisterPage> {
                             CheckboxListTile(
                               contentPadding: EdgeInsets.zero,
                               value: _accepted,
-                              activeColor: const Color(0xFF4ADE80),
+                              activeColor: const Color(0xFF5EEAD4),
                               checkColor: Colors.black,
                               title: const Text(
                                 'I confirm that the information I provided is correct.',
@@ -452,14 +462,43 @@ class _RegisterPageState extends State<RegisterPage> {
                                   setState(() => _accepted = v ?? false),
                               controlAffinity: ListTileControlAffinity.leading,
                             ),
+                            CheckboxListTile(
+                              contentPadding: EdgeInsets.zero,
+                              value: _privacyAccepted,
+                              activeColor: const Color(0xFF5EEAD4),
+                              checkColor: Colors.black,
+                              title: const Text(
+                                'I have read and agree to the Privacy Notice, '
+                                'and I will keep my password private.',
+                                style: TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              subtitle: Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton(
+                                  style: TextButton.styleFrom(
+                                    padding: EdgeInsets.zero,
+                                    foregroundColor: const Color(0xFF5EEAD4),
+                                  ),
+                                  onPressed: () => showPrivacyNotice(context),
+                                  child: const Text('Read the Privacy Notice'),
+                                ),
+                              ),
+                              onChanged: (v) => setState(
+                                () => _privacyAccepted = v ?? false,
+                              ),
+                              controlAffinity: ListTileControlAffinity.leading,
+                            ),
                             const SizedBox(height: 12),
                             SizedBox(
                               height: 50,
                               child: FilledButton(
                                 onPressed: _submit,
                                 style: FilledButton.styleFrom(
-                                  backgroundColor: const Color(0xFF4ADE80),
-                                  foregroundColor: const Color(0xFF102B1A),
+                                  backgroundColor: const Color(0xFF5EEAD4),
+                                  foregroundColor: const Color(0xFF0A2F2C),
                                 ),
                                 child: const Text(
                                   'SUBMIT REGISTRATION',
@@ -487,7 +526,7 @@ class _RegisterPageState extends State<RegisterPage> {
   InputDecoration _decoration(String label, IconData icon) => InputDecoration(
     labelText: label,
     labelStyle: const TextStyle(color: Colors.white70),
-    prefixIcon: Icon(icon, color: const Color(0xFF4ADE80)),
+    prefixIcon: Icon(icon, color: const Color(0xFF5EEAD4)),
     filled: true,
     fillColor: Colors.white.withValues(alpha: 0.20),
     border: OutlineInputBorder(borderRadius: BorderRadius.circular(13)),

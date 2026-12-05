@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../providers/app_provider.dart';
 import '../../providers/post_store.dart';
 import '../../widgets/header_background.dart';
+import '../../services/media_service.dart';
 
 class DirectChatPage extends StatefulWidget {
   const DirectChatPage({
@@ -115,8 +116,8 @@ class _DirectChatPageState extends State<DirectChatPage> {
                                 if (message.photoUrl != null) ...[
                                   if (message.text.isNotEmpty)
                                     const SizedBox(height: 8),
-                                  Image.network(
-                                    message.photoUrl!,
+                                  Image(
+                                    image: appImageProvider(message.photoUrl!),
                                     width: 220,
                                     height: 160,
                                     fit: BoxFit.cover,

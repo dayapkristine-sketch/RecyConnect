@@ -179,14 +179,37 @@ class _SessionGate extends StatefulWidget {
   State<_SessionGate> createState() => _SessionGateState();
 }
 
-class _SessionGateState extends State<_SessionGate> {
+class _SessionGateState extends State<_SessionGate>
+    with WidgetsBindingObserver {
   String? _message;
   bool _loading = true;
+  DateTime _lastReload = DateTime.now();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _restore();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// When the app comes back from the background (phones pause apps and
+  /// drop live connections), reload everything so data is never stale.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || _loading) return;
+    final app = context.read<AppProvider>();
+    if (app.currentUser == null || app.loginInProgress) return;
+    if (DateTime.now().difference(_lastReload) < const Duration(seconds: 20)) {
+      return;
+    }
+    _lastReload = DateTime.now();
+    unawaited(SessionLoader.loadAll(app, context.read<PostStore>()));
   }
 
   Future<void> _restore() async {

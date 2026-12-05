@@ -11,17 +11,19 @@ import '../../utils/location_helper.dart';
 import '../../widgets/header_background.dart';
 import '../../widgets/osm_map.dart';
 import '../../widgets/post_widgets.dart';
+import '../../widgets/rating_widgets.dart';
 import '../../widgets/refresh_widgets.dart';
 import '../../services/session_loader.dart';
 import '../../widgets/service_tile.dart';
 import '../../widgets/theme_toggle.dart';
-import '../auth/logout_loading_page.dart';
-import 'my_feedback_page.dart';
 import 'notifications_page.dart';
 import 'request_details_page.dart';
 import 'suki_page.dart';
 import 'communication_page.dart';
-import 'edit_profile_page.dart';
+import 'account_menu.dart';
+import 'provider_profile_page.dart';
+import '../../utils/barangays.dart';
+import '../../widgets/location_banner.dart';
 
 class ProviderDashboard extends StatefulWidget {
   const ProviderDashboard({super.key, required this.isJunkShop});
@@ -55,6 +57,7 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
     return Scaffold(
       body: Column(
         children: [
+          const LocationRequiredBanner(),
           const SyncErrorBanner(),
           Expanded(
             child: AppRefresh(
@@ -71,7 +74,7 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
                   // Built only when opened so tiles are not fetched in the background.
                   _index == 2 ? _MapTab(loc: _loc) : const SizedBox.shrink(),
                   _JobsTab(loc: _loc),
-                  _ProfileTab(isJunkShop: widget.isJunkShop),
+                  const AccountMenuTab(),
                 ],
               ),
             ),
@@ -99,7 +102,7 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
             _nav(1, Icons.list_alt_rounded, 'Requests'),
             const SizedBox(width: 72), // space for the center Map button
             _nav(3, Icons.local_shipping_rounded, 'My Jobs'),
-            _nav(4, Icons.person_rounded, 'Profile'),
+            _nav(4, Icons.menu_rounded, 'Menu'),
           ],
         ),
       ),
@@ -163,7 +166,6 @@ class _RequestCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final km = distanceKm(loc.point, post.location);
     final me = context.read<AppProvider>().currentUser?.username ?? '';
     final myOffer = post.offerBy(me);
 
@@ -220,7 +222,10 @@ class _RequestCard extends StatelessWidget {
                 spacing: 14,
                 runSpacing: 6,
                 children: [
-                  _InfoPill(Icons.near_me_outlined, fmtKm(km)),
+                  _InfoPill(
+                    Icons.place_outlined,
+                    post.barangay.isEmpty ? 'Oroquieta City' : post.barangay,
+                  ),
                   _InfoPill(Icons.schedule, post.scheduleLabel),
                   if (post.priceRequested)
                     const _InfoPill(
@@ -744,8 +749,8 @@ class _RequestsTabState extends State<_RequestsTab> {
   String _query = '';
   String? _material;
   double _minQty = 0;
-  double? _maxKm;
-  _Sort _sort = _Sort.nearest;
+  String? _barangay;
+  _Sort _sort = _Sort.newest;
 
   Widget _chipRow<T>({
     required String title,
@@ -799,9 +804,7 @@ class _RequestsTabState extends State<_RequestsTab> {
     final list = store.openPosts().where((p) {
       if (_material != null && p.material != _material) return false;
       if (p.quantity < _minQty) return false;
-      if (_maxKm != null && distanceKm(loc.point, p.location) > _maxKm!) {
-        return false;
-      }
+      if (_barangay != null && p.barangay != _barangay) return false;
       if (q.isNotEmpty &&
           !p.address.toLowerCase().contains(q) &&
           !p.material.toLowerCase().contains(q)) {
@@ -829,7 +832,7 @@ class _RequestsTabState extends State<_RequestsTab> {
       children: [
         const ScreenHeader(
           title: 'Available Requests',
-          subtitle: 'Check distance and quantity before you travel',
+          subtitle: 'Only the barangay is shown until your offer is accepted',
         ),
         Padding(
           padding: const EdgeInsets.all(20),
@@ -879,22 +882,27 @@ class _RequestsTabState extends State<_RequestsTab> {
                 selected: _minQty,
                 onSelected: (v) => setState(() => _minQty = v),
               ),
-              _chipRow<double?>(
-                title: 'Distance',
-                options: const <(String, double?)>[
-                  ('Any', null),
-                  ('≤ 1 km', 1),
-                  ('≤ 3 km', 3),
-                  ('≤ 5 km', 5),
-                  ('≤ 10 km', 10),
+              DropdownButtonFormField<String?>(
+                initialValue: _barangay,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Barangay',
+                  prefixIcon: Icon(Icons.location_city_outlined),
+                ),
+                items: [
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text('All barangays'),
+                  ),
+                  for (final b in kOroquietaBarangays)
+                    DropdownMenuItem<String?>(value: b, child: Text(b)),
                 ],
-                selected: _maxKm,
-                onSelected: (v) => setState(() => _maxKm = v),
+                onChanged: (v) => setState(() => _barangay = v),
               ),
+              const SizedBox(height: 8),
               _chipRow<_Sort>(
                 title: 'Sort by',
                 options: const [
-                  ('Nearest', _Sort.nearest),
                   ('Newest', _Sort.newest),
                   ('Biggest', _Sort.biggest),
                 ],
@@ -992,14 +1000,14 @@ class _MapTabState extends State<_MapTab> {
   Widget build(BuildContext context) {
     final store = context.watch<PostStore>();
     final me = context.read<AppProvider>().currentUser?.username ?? '';
-    final open = store.openPosts();
     final mine = store.acceptedFor(me);
 
     return Column(
       children: [
         const ScreenHeader(
-          title: 'Request Map',
-          subtitle: 'Circles show approximate areas. Exact pins appear after acceptance.',
+          title: 'My Pickups Map',
+          subtitle:
+              'Shows houses of accepted pickups only. Open requests show the barangay, not a pin.',
         ),
         Expanded(
           child: Stack(
@@ -1019,45 +1027,8 @@ class _MapTabState extends State<_MapTab> {
                       }
                     },
                   ),
-                  CircleLayer(
-                    circles: [
-                      for (final p in open)
-                        CircleMarker(
-                          point: p.approxLocation,
-                          radius: 450,
-                          useRadiusInMeter: true,
-                          color: AppTheme.green.withValues(alpha: 0.25),
-                          borderColor: AppTheme.green,
-                          borderStrokeWidth: 2,
-                        ),
-                    ],
-                  ),
                   MarkerLayer(
                     markers: [
-                      for (final p in open)
-                        Marker(
-                          point: p.approxLocation,
-                          width: 40,
-                          height: 40,
-                          child: GestureDetector(
-                            onTap: () => _showPost(p),
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: AppTheme.green,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: Colors.white,
-                                  width: 2,
-                                ),
-                              ),
-                              child: Icon(
-                                materialIconFor(p.material),
-                                color: Colors.white,
-                                size: 20,
-                              ),
-                            ),
-                          ),
-                        ),
                       for (final p in mine)
                         Marker(
                           point: p.location,
@@ -1248,254 +1219,59 @@ class _JobsTabState extends State<_JobsTab> {
   }
 
   Widget _historyCard(BuildContext context, RecyclablePost p) {
+    final finished =
+        p.status == PostStatus.collected || p.status == PostStatus.sold;
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
-      child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: AppTheme.softGreen(context),
-          child: Icon(
-            materialIconFor(p.material),
-            color: AppTheme.brand(context),
-          ),
-        ),
-        title: Text(
-          '${p.material} • ${p.quantityLabel}',
-          style: const TextStyle(fontWeight: FontWeight.w600),
-        ),
-        subtitle: Text(
-          [
-            p.householdName,
-            p.address,
-            fmtDate(p.completedAt ?? p.createdAt),
-            if (p.cancelReason != null) 'Reason: ${p.cancelReason}',
-          ].join('\n'),
-        ),
-        isThreeLine: true,
-        trailing: StatusChip(p.status),
-      ),
-    );
-  }
-}
-
-// =====================================================================
-// PROFILE TAB
-// =====================================================================
-class _ProfileTab extends StatelessWidget {
-  const _ProfileTab({required this.isJunkShop});
-  final bool isJunkShop;
-
-  @override
-  Widget build(BuildContext context) {
-    final app = context.watch<AppProvider>();
-    final user = app.currentUser;
-
-    return ListView(
-      padding: EdgeInsets.zero,
-      children: [
-        const ScreenHeader(title: 'My Profile'),
-        Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            children: [
-              CircleAvatar(
-                radius: 42,
-                backgroundColor: AppTheme.softGreen(context),
-                backgroundImage: user?.profilePhotoUrl == null
-                    ? null
-                    : NetworkImage(user!.profilePhotoUrl!),
-                child: user?.profilePhotoUrl == null
-                    ? Icon(
-                        isJunkShop ? Icons.store : Icons.person,
-                        size: 48,
-                        color: AppTheme.brand(context),
-                      )
-                    : null,
+      child: Column(
+        children: [
+          ListTile(
+            leading: CircleAvatar(
+              backgroundColor: AppTheme.softGreen(context),
+              child: Icon(
+                materialIconFor(p.material),
+                color: AppTheme.brand(context),
               ),
-              const SizedBox(height: 14),
-              Text(
-                user?.fullName ?? (isJunkShop ? 'Junk Shop' : 'Collector'),
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              Text(
-                isJunkShop ? 'Junk Shop Account' : 'Collector Account',
-                style: TextStyle(color: AppTheme.muted(context)),
-              ),
-              const SizedBox(height: 22),
-              Card(
-                margin: const EdgeInsets.only(bottom: 10),
-                child: ListTile(
-                  leading: Icon(
-                    Icons.edit_outlined,
-                    color: AppTheme.brand(context),
-                  ),
-                  title: const Text('Edit profile'),
-                  subtitle: const Text('Update your name, phone and address'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.push(
+            ),
+            title: Text(
+              '${p.material} • ${p.quantityLabel}',
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            subtitle: Text(
+              [
+                '@${p.householdUsername}',
+                if (p.barangay.isNotEmpty) p.barangay,
+                fmtDate(p.completedAt ?? p.createdAt),
+                if (p.cancelReason != null) 'Reason: ${p.cancelReason}',
+              ].join('\n'),
+            ),
+            isThreeLine: true,
+            trailing: StatusChip(p.status),
+            onTap: p.householdUid == null
+                ? null
+                : () => openPublicProfile(
                     context,
-                    MaterialPageRoute(builder: (_) => const EditProfilePage()),
+                    uid: p.householdUid,
+                    username: p.householdUsername,
+                    role: UserRole.household,
                   ),
-                ),
-              ),
-              _ProfileInfo(
-                icon: Icons.person_outline,
-                label: isJunkShop ? 'Owner / Shop Name' : 'Full Name',
-                value: user?.fullName ?? 'Not available',
-              ),
-              _ProfileInfo(
-                icon: Icons.account_circle_outlined,
-                label: 'Username',
-                value: user?.username ?? 'Not available',
-              ),
-              _ProfileInfo(
-                icon: Icons.email_outlined,
-                label: 'Email',
-                value: user?.email ?? 'Not provided',
-              ),
-              _ProfileInfo(
-                icon: Icons.phone_outlined,
-                label: 'Phone Number',
-                value: (user?.phone.isNotEmpty ?? false)
-                    ? user!.phone
-                    : 'Not provided',
-              ),
-              _ProfileInfo(
-                icon: Icons.location_on_outlined,
-                label: isJunkShop ? 'Shop Address' : 'Address',
-                value: (user?.address.isNotEmpty ?? false)
-                    ? user!.address
-                    : 'Not provided',
-              ),
-              Card(
-                margin: const EdgeInsets.only(bottom: 10),
-                child: ListTile(
-                  leading: Icon(
-                    Icons.favorite_border_rounded,
-                    color: AppTheme.brand(context),
-                  ),
-                  title: const Text('Regular contacts (suki)'),
-                  subtitle: Text(
-                    'Save and notify your regular households',
-                    style: TextStyle(color: AppTheme.muted(context)),
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const SukiPage()),
-                  ),
-                ),
-              ),
-              Card(
-                margin: const EdgeInsets.only(bottom: 10),
-                child: ListTile(
-                  leading: Icon(
-                    Icons.star_outline_rounded,
-                    color: AppTheme.brand(context),
-                  ),
-                  title: const Text('My reviews & reports'),
-                  subtitle: Text(
-                    'Ratings you received and reports you filed',
-                    style: TextStyle(color: AppTheme.muted(context)),
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const MyFeedbackPage()),
-                  ),
-                ),
-              ),
-              Card(
-                margin: const EdgeInsets.only(bottom: 16),
-                child: SwitchListTile(
-                  secondary: Icon(
-                    Icons.dark_mode_outlined,
-                    color: AppTheme.brand(context),
-                  ),
-                  title: const Text('Dark mode'),
-                  value: app.isDarkMode,
-                  onChanged: (_) => app.toggleTheme(),
-                ),
-              ),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: () async {
-                    final shouldLogout = await showDialog<bool>(
-                      context: context,
-                      builder: (dialogContext) => AlertDialog(
-                        title: const Text('Log out?'),
-                        content: const Text(
-                          'You can sign back in to continue coordinating collections.',
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () =>
-                                Navigator.pop(dialogContext, false),
-                            child: const Text('Cancel'),
-                          ),
-                          FilledButton(
-                            onPressed: () => Navigator.pop(dialogContext, true),
-                            child: const Text('Log out'),
-                          ),
-                        ],
-                      ),
-                    );
-                    if (shouldLogout != true || !context.mounted) return;
-                    Navigator.pushAndRemoveUntil(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const LogoutLoadingPage(),
-                      ),
-                      (route) => false,
-                    );
-                  },
-                  icon: const Icon(Icons.logout),
-                  label: const Text('Log Out'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.red,
-                    side: const BorderSide(color: Colors.red),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                  ),
-                ),
-              ),
-            ],
           ),
-        ),
-      ],
-    );
-  }
-}
-
-class _ProfileInfo extends StatelessWidget {
-  const _ProfileInfo({
-    required this.icon,
-    required this.label,
-    required this.value,
-  });
-  final IconData icon;
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: ListTile(
-        leading: Icon(icon, color: AppTheme.brand(context)),
-        title: Text(
-          label,
-          style: TextStyle(fontSize: 12, color: AppTheme.muted(context)),
-        ),
-        subtitle: Text(
-          value,
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            color: Theme.of(context).colorScheme.onSurface,
-          ),
-        ),
+          // Two-way ratings: after a finished pickup the collector or junk
+          // shop can rate the household too.
+          if (finished && p.householdUid != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: RatePickupButton(
+                  otherUid: p.householdUid,
+                  username: p.householdUsername,
+                  role: UserRole.household,
+                  postId: p.id,
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

@@ -28,7 +28,16 @@ class SessionLoader {
     if (settingsError != null) errors.add(settingsError);
 
     if (user.role == UserRole.admin) {
-      final usersError = await app.loadUsersFromFirebase();
+      var usersError = await app.loadUsersFromFirebase();
+      // Right after the app opens, the first read can fail or come back
+      // empty while the connection is still starting. Try again before
+      // showing an empty user list.
+      for (var attempt = 1;
+          attempt <= 3 && (usersError != null || app.users.isEmpty);
+          attempt++) {
+        await Future<void>.delayed(Duration(seconds: attempt * 2));
+        usersError = await app.loadUsersFromFirebase();
+      }
       if (usersError != null) errors.add(usersError);
       final logsError = await app.loadActivityLogs();
       if (logsError != null) errors.add(logsError);
