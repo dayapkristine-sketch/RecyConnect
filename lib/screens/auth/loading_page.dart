@@ -13,7 +13,7 @@ class LoadingPage extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           Image.asset(
-            'assets/images/green_envi.jpg',
+            'assets/images/recyconnect_auth_bg_new.jpg',
             fit: BoxFit.cover,
             errorBuilder: (_, _, _) =>
                 Container(color: const Color(0xFF0B2B26)),
