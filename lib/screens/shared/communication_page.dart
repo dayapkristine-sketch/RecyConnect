@@ -9,6 +9,7 @@ import '../../widgets/header_background.dart';
 import '../../widgets/refresh_widgets.dart';
 import 'direct_chat_page.dart';
 import 'post_chat_page.dart';
+import 'user_menu.dart';
 
 class CommunicationPage extends StatelessWidget {
   const CommunicationPage({super.key});
@@ -20,14 +21,19 @@ class CommunicationPage extends StatelessWidget {
     final username = user?.username ?? '';
     // Every active collection gets a conversation as soon as an offer is
     // accepted, plus any older post that already has messages.
+    // Finished collections stay here too (read-only), so the messages
+    // never disappear after the pickup.
     final active = store.conversationPosts(username);
+    final past = store.pastConversationPosts(username);
     final posts = [
       ...active,
+      ...past,
       ...store
           .postsForUser(username)
           .where(
             (p) =>
                 !active.contains(p) &&
+                !past.contains(p) &&
                 store.messagesFor(p.id, username).isNotEmpty,
           ),
     ];
@@ -65,7 +71,15 @@ class CommunicationPage extends StatelessWidget {
                     ...posts.map(
                       (post) => Card(
                         child: ListTile(
-                          leading: const Icon(Icons.forum_outlined),
+                          // Profile circle of the other person; tap it for
+                          // "View profile" and "Send a message".
+                          leading: TappableUserAvatar(
+                            user: context.read<AppProvider>().userByUid(
+                              post.householdUid == user?.firebaseUid
+                                  ? post.acceptedProviderUid
+                                  : post.householdUid,
+                            ),
+                          ),
                           title: Text(
                             '${post.material} • ${post.quantityLabel}',
                           ),
@@ -101,8 +115,10 @@ class CommunicationPage extends StatelessWidget {
                       );
                       return Card(
                         child: ListTile(
-                          leading: const Icon(Icons.person_outline),
-                          title: Text(other?.fullName ?? contact),
+                          leading: TappableUserAvatar(user: other),
+                          title: Text(
+                            other == null ? contact : '@${other.username}',
+                          ),
                           subtitle: const Text('Private conversation'),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () => Navigator.push(

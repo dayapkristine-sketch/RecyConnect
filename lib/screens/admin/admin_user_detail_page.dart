@@ -5,6 +5,7 @@ import '../../models/user_model.dart';
 import '../../providers/app_provider.dart';
 import '../../widgets/header_background.dart';
 import 'admin_widgets.dart';
+import '../../widgets/profile_widgets.dart';
 
 class AdminUserDetailPage extends StatelessWidget {
   const AdminUserDetailPage({super.key, required this.user});
@@ -26,15 +27,7 @@ class AdminUserDetailPage extends StatelessWidget {
               padding: const EdgeInsets.all(20),
               child: Column(
                 children: [
-                  CircleAvatar(
-                    radius: 36,
-                    backgroundColor: AdminColors.mint,
-                    child: Icon(
-                      roleIcon(user.role),
-                      size: 36,
-                      color: AdminColors.deep,
-                    ),
-                  ),
+                  UserAvatar(user: user, radius: 36),
                   const SizedBox(height: 12),
                   Text(
                     user.fullName,
@@ -152,7 +145,7 @@ class AdminUserDetailPage extends StatelessWidget {
                       leading: Icon(
                         c.passed ? Icons.check_circle : Icons.error_outline,
                         color: c.passed
-                            ? const Color(0xFF12A594)
+                            ? const Color(0xFF235347)
                             : Colors.orange.shade800,
                       ),
                       title: Text(c.label),

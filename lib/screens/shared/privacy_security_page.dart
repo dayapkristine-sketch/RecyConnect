@@ -86,18 +86,14 @@ Future<void> showPrivacyNotice(BuildContext context) {
   );
 }
 
-Future<void> showChangePasswordDialog(BuildContext context) =>
-    showDialog<void>(
-      context: context,
-      builder: (_) => const _ChangePasswordDialog(),
-    );
+Future<void> showChangePasswordDialog(BuildContext context) => showDialog<void>(
+  context: context,
+  builder: (_) => const _ChangePasswordDialog(),
+);
 
 /// "Report a problem" (scam, hacked account, exposed information, bug).
 Future<void> showReportProblemDialog(BuildContext context) =>
-    showDialog<void>(
-      context: context,
-      builder: (_) => const _IncidentDialog(),
-    );
+    showDialog<void>(context: context, builder: (_) => const _IncidentDialog());
 
 /// Card for the profile tabs that opens the Privacy & Security page.
 class PrivacySecurityTile extends StatelessWidget {
@@ -174,9 +170,8 @@ class PrivacySecurityPage extends StatelessWidget {
                 children: [
                   Text(
                     'Privacy Notice',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 10),
                   const PrivacyNoticeText(),

@@ -12,6 +12,7 @@ import '../../widgets/header_background.dart';
 import '../shared/provider_profile_page.dart';
 import 'admin_user_detail_page.dart';
 import 'admin_widgets.dart';
+import '../../widgets/profile_widgets.dart';
 
 class AdminReportsPage extends StatelessWidget {
   const AdminReportsPage({super.key});
@@ -388,10 +389,7 @@ class _RatingsTabState extends State<_RatingsTab> {
           Card(
             margin: const EdgeInsets.only(bottom: 10),
             child: ListTile(
-              leading: CircleAvatar(
-                backgroundColor: AppTheme.softGreen(context),
-                child: Icon(roleIcon(u.role), color: AppTheme.brand(context)),
-              ),
+              leading: UserAvatar(user: u, radius: 22),
               title: Text(
                 u.fullName,
                 style: const TextStyle(fontWeight: FontWeight.bold),

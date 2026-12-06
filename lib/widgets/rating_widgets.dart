@@ -78,7 +78,7 @@ class ReportChip extends StatelessWidget {
     final color = status == ReportStatus.open
         ? Colors.orange
         : status == ReportStatus.resolved
-        ? const Color(0xFF12A594)
+        ? const Color(0xFF235347)
         : Colors.blueGrey;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -174,7 +174,9 @@ class RatePickupButton extends StatelessWidget {
             ),
       icon: const Icon(Icons.star_rounded, color: _starColor),
       label: Text(
-        existing == null ? 'Rate @$username' : 'Edit rating (${existing.stars}★)',
+        existing == null
+            ? 'Rate @$username'
+            : 'Edit rating (${existing.stars}★)',
       ),
     );
   }

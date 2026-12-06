@@ -132,7 +132,7 @@ class _HomeTab extends StatelessWidget {
   final ValueChanged<int> onNavigate;
 
   static const _cardColors = [
-    Color(0xFF1B7D4F),
+    Color(0xFF235347),
     Color(0xFF2563EB),
     Color(0xFF455A64),
     Color(0xFF6A4C93),
@@ -600,7 +600,8 @@ class _DirectoryTabState extends State<_DirectoryTab> {
       children: [
         const ScreenHeader(
           title: 'Collectors & Shops',
-          subtitle: 'Choose who collects, or bring materials to a shop yourself',
+          subtitle:
+              'Choose who collects, or bring materials to a shop yourself',
         ),
         Padding(
           padding: const EdgeInsets.all(20),
@@ -719,7 +720,8 @@ class _DropOffMap extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final points = [
-      for (final u in providers) LatLng(u.dropOffLatitude!, u.dropOffLongitude!),
+      for (final u in providers)
+        LatLng(u.dropOffLatitude!, u.dropOffLongitude!),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -782,7 +784,7 @@ class _DropOffMap extends StatelessWidget {
           providers.isEmpty
               ? 'No drop-off points pinned yet. Collectors and junk shops can '
                     'add theirs in Edit profile.'
-              : 'Green pins are collectors, orange pins are junk shops. Tap a '
+              : 'Teal pins are collectors, orange pins are junk shops. Tap a '
                     'pin to see ratings and get directions.',
           style: TextStyle(fontSize: 12, color: AppTheme.muted(context)),
         ),
@@ -1302,8 +1304,7 @@ class _PostTabState extends State<_PostTab> {
                   decoration: const InputDecoration(
                     hintText: 'e.g. Purok 3, near the chapel',
                     prefixIcon: Icon(Icons.home_outlined),
-                    helperText:
-                        'Shown only to the collector or junk shop whose offer you accept.',
+                    helperText: 'Shown only to the collector or junk shop whose offer you accept.',
                     helperMaxLines: 2,
                   ),
                   validator: (v) => v == null || v.trim().isEmpty

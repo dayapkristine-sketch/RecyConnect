@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
 class AppTheme {
-  /// Brand dark green. Name kept so existing code still compiles.
-  static const green = Color(0xFF1B7D4F);
-  static const deepGreen = Color(0xFF0F5132);
-  static const lightAccent = Color(0xFF6FCF97);
+  /// Brand teal (was green). Name kept so existing code still compiles.
+  static const green = Color(0xFF235347);
+  static const deepGreen = Color(0xFF163832);
+  static const lightAccent = Color(0xFF8EB69B);
   static const verifiedBlue = Color(0xFF1877F2);
 
   // ---- Theme-aware helpers (use these instead of hard-coded colors) ----
@@ -18,7 +18,7 @@ class AppTheme {
   /// Soft green background for icon circles / empty states.
   static Color softGreen(BuildContext context) => isDark(context)
       ? lightAccent.withValues(alpha: 0.14)
-      : const Color(0xFFE3F1E8);
+      : const Color(0xFFDAF1DE);
 
   /// Secondary text color that is readable in both modes.
   static Color muted(BuildContext context) =>
@@ -35,21 +35,19 @@ class AppTheme {
           seedColor: dark ? lightAccent : green,
           brightness: b,
         ).copyWith(
-          surface: dark ? const Color(0xFF161A18) : const Color(0xFFF0F2F5),
-          onSurface: dark ? const Color(0xFFE6EFE9) : const Color(0xFF1C2B22),
+          surface: dark ? const Color(0xFF051F20) : const Color(0xFFF0F2F5),
+          onSurface: dark ? const Color(0xFFE2F0E6) : const Color(0xFF0F2420),
           onSurfaceVariant: dark
-              ? const Color(0xFFB3C4BA)
-              : const Color(0xFF5B6B62),
+              ? const Color(0xFFA9C3B2)
+              : const Color(0xFF5B6B64),
         );
 
-    final cardColor = dark ? const Color(0xFF1E2A23) : Colors.white;
+    final cardColor = dark ? const Color(0xFF0B2B26) : Colors.white;
     final border = dark
         ? Colors.white.withValues(alpha: 0.12)
-        : const Color(0xFFDDE5DF);
+        : const Color(0xFFD9E4DC);
     final focus = dark ? lightAccent : green;
-    final dialogColor = dark
-        ? const Color(0xFF1E2B24)
-        : Colors.white;
+    final dialogColor = dark ? const Color(0xFF163832) : Colors.white;
 
     OutlineInputBorder outline(Color c, [double w = 1]) => OutlineInputBorder(
       borderRadius: BorderRadius.circular(14),
@@ -106,7 +104,7 @@ class AppTheme {
         backgroundColor: cardColor,
         selectedColor: dark
             ? lightAccent.withValues(alpha: 0.22)
-            : const Color(0xFFCFE8D9),
+            : const Color(0xFFC3E0CB),
         side: BorderSide(color: border),
         labelStyle: TextStyle(color: scheme.onSurface),
       ),

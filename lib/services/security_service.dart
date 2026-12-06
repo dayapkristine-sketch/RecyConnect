@@ -1,8 +1,8 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Security features required by the PIT checklist:
@@ -31,9 +31,8 @@ class SecurityService {
     final prefs = await SharedPreferences.getInstance();
     final until = prefs.getInt('lock_until_${_key(identity)}');
     if (until == null) return null;
-    final left = DateTime.fromMillisecondsSinceEpoch(
-      until,
-    ).difference(DateTime.now());
+    final left = DateTime.fromMillisecondsSinceEpoch(until)
+        .difference(DateTime.now());
     if (left.isNegative) {
       await prefs.remove('lock_until_${_key(identity)}');
       await prefs.remove('lock_fail_${_key(identity)}');
@@ -165,8 +164,9 @@ class SecurityService {
         'createdAt': FieldValue.serverTimestamp(),
       });
       return null;
-    } catch (_) {
-      return 'Could not send the report. Please try again.';
+    } catch (error) {
+      debugPrint('Security report failed: $error');
+      return 'Could not send the report. Please try again. ($error)';
     }
   }
 
@@ -225,7 +225,9 @@ class SecurityService {
   static Object? _encode(Object? v) {
     if (v is Timestamp) return {'__ts': v.millisecondsSinceEpoch};
     if (v is GeoPoint) {
-      return {'__geo': [v.latitude, v.longitude]};
+      return {
+        '__geo': [v.latitude, v.longitude],
+      };
     }
     if (v is Map) return v.map((k, val) => MapEntry('$k', _encode(val)));
     if (v is List) return v.map(_encode).toList();
@@ -253,7 +255,9 @@ class SecurityService {
     final docs = <String, Object?>{};
     final counts = <String, int>{};
 
-    Future<void> addCollection(CollectionReference<Map<String, dynamic>> c) async {
+    Future<void> addCollection(
+      CollectionReference<Map<String, dynamic>> c,
+    ) async {
       final snap = await c.get();
       for (final d in snap.docs) {
         docs[d.reference.path] = _encode(d.data());

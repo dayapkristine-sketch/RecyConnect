@@ -51,11 +51,13 @@ class _LocationRequiredBannerState extends State<LocationRequiredBanner>
         _serviceOff = !serviceOn && !kIsWeb;
         _deniedForever = permission == LocationPermission.deniedForever;
         if (_serviceOff) {
-          _problem = 'Location is turned off. Turn it on to use maps and the '
+          _problem =
+              'Location is turned off. Turn it on to use maps and the '
               'route guide.';
         } else if (permission == LocationPermission.denied ||
             permission == LocationPermission.deniedForever) {
-          _problem = 'RecyConnect needs location permission for pickup '
+          _problem =
+              'RecyConnect needs location permission for pickup '
               'locations and the route guide.';
         } else {
           _problem = null;

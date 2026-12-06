@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -135,20 +136,54 @@ class MapErrorBanner extends StatelessWidget {
 
 /// Uses tiles saved with [downloadOfflineArea] first, then the normal
 /// (cached) network provider.
+///
+/// The inner providers (NetworkTileProvider, CachedTileProvider) only load
+/// through `getImageWithCancelLoadingSupport`; calling their plain `getImage`
+/// throws "A TileProvider that does not override supportsCancelLoading...".
+/// So this wrapper forwards both paths and shares the inner headers
+/// (User-Agent required by OpenStreetMap).
 class _OfflineFirstTileProvider extends TileProvider {
-  _OfflineFirstTileProvider(this.inner);
+  _OfflineFirstTileProvider(this.inner) : super(headers: inner.headers);
   final TileProvider inner;
+
+  ImageProvider? _savedTile(TileCoordinates c) {
+    final dir = _offlineTileDir;
+    if (kIsWeb || dir == null) return null;
+    final file = File('$dir/${c.z}/${c.x}/${c.y}.png');
+    return file.existsSync() ? FileImage(file) : null;
+  }
+
+  @override
+  bool get supportsCancelLoading => true;
+
+  @override
+  ImageProvider getImageWithCancelLoadingSupport(
+    TileCoordinates coordinates,
+    TileLayer options,
+    Future<void> cancelLoading,
+  ) {
+    final saved = _savedTile(coordinates);
+    if (saved != null) return saved;
+    return inner.supportsCancelLoading
+        ? inner.getImageWithCancelLoadingSupport(
+            coordinates,
+            options,
+            cancelLoading,
+          )
+        : inner.getImage(coordinates, options);
+  }
 
   @override
   ImageProvider getImage(TileCoordinates coordinates, TileLayer options) {
-    final dir = _offlineTileDir;
-    if (!kIsWeb && dir != null) {
-      final file = File(
-        '$dir/${coordinates.z}/${coordinates.x}/${coordinates.y}.png',
-      );
-      if (file.existsSync()) return FileImage(file);
-    }
-    return inner.getImage(coordinates, options);
+    final saved = _savedTile(coordinates);
+    if (saved != null) return saved;
+    return inner.supportsCancelLoading
+        ? inner.getImageWithCancelLoadingSupport(
+            coordinates,
+            options,
+            Completer<void>().future,
+          )
+        : inner.getImage(coordinates, options);
   }
 
   @override

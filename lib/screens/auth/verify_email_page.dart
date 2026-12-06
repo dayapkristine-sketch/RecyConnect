@@ -89,7 +89,7 @@ class _VerifyEmailPageState extends State<VerifyEmailPage> {
                           const Icon(
                             Icons.mark_email_unread_outlined,
                             size: 70,
-                            color: Color(0xFF6FCF97),
+                            color: Color(0xFF8EB69B),
                           ),
                           const SizedBox(height: 16),
                           const Text(

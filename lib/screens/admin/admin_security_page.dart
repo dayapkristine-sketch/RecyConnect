@@ -393,10 +393,7 @@ class _BackupTabState extends State<_BackupTab> {
         ),
         if (_busy) const LinearProgressIndicator(),
         if (_status != null)
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: Text(_status!),
-          ),
+          Padding(padding: const EdgeInsets.all(8), child: Text(_status!)),
       ],
     );
   }

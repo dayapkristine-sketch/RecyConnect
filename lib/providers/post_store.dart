@@ -129,9 +129,21 @@ class PostStore extends ChangeNotifier {
           .toList()
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
+  /// Offers this collector or junk shop sent that are still waiting for the
+  /// household. Accepted offers move to "Accepted jobs", declined or closed
+  /// ones disappear, so the "Pending Offers" count stays correct.
   List<RecyclablePost> offeredBy(String username) =>
       _posts
-          .where((p) => p.offers.any((o) => o.collectorUsername == username))
+          .where(
+            (p) =>
+                p.status == PostStatus.posted &&
+                !p.takenByOther &&
+                p.offers.any(
+                  (o) =>
+                      o.collectorUsername == username &&
+                      o.status == OfferStatus.pending,
+                ),
+          )
           .toList()
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
@@ -146,12 +158,15 @@ class PostStore extends ChangeNotifier {
   RecyclablePost? completedWith(String? otherUid) {
     final me = _uid;
     if (me == null || otherUid == null) return null;
-    final done = _posts.where(
-      (p) =>
-          (p.status == PostStatus.collected || p.status == PostStatus.sold) &&
-          ((p.householdUid == me && p.acceptedProviderUid == otherUid) ||
-              (p.acceptedProviderUid == me && p.householdUid == otherUid)),
-    ).toList();
+    final done = _posts
+        .where(
+          (p) =>
+              (p.status == PostStatus.collected ||
+                  p.status == PostStatus.sold) &&
+              ((p.householdUid == me && p.acceptedProviderUid == otherUid) ||
+                  (p.acceptedProviderUid == me && p.householdUid == otherUid)),
+        )
+        .toList();
     if (done.isEmpty) return null;
     done.sort(
       (a, b) => (b.completedAt ?? b.createdAt).compareTo(
@@ -191,14 +206,25 @@ class PostStore extends ChangeNotifier {
           );
 
   /// Every active (accepted) collection the user takes part in. These always
-  /// have a chat, even before the first message is sent. The rules only allow
-  /// chat while the collection is active.
-  List<RecyclablePost> conversationPosts(String username) {
+  /// have a chat, even before the first message is sent.
+  List<RecyclablePost> conversationPosts(String username) =>
+      _chatPosts(username, (status) => status == PostStatus.accepted);
+
+  /// Finished or cancelled collections that had an accepted offer. Their
+  /// chat stays visible (read-only) so messages never disappear.
+  List<RecyclablePost> pastConversationPosts(String username) =>
+      _chatPosts(username, (status) => status.isClosed);
+
+  List<RecyclablePost> _chatPosts(
+    String username,
+    bool Function(PostStatus status) statusOk,
+  ) {
     final uid = _uid;
     return _posts
         .where(
           (p) =>
-              p.status == PostStatus.accepted &&
+              statusOk(p.status) &&
+              p.acceptedProviderUid != null &&
               (p.householdUid == uid ||
                   p.acceptedProviderUid == uid ||
                   p.householdUsername == username ||
@@ -206,6 +232,38 @@ class PostStore extends ChangeNotifier {
         )
         .toList()
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  }
+
+  /// People the signed-in user finished a pickup with (collected or sold),
+  /// in both directions: households see their collectors and junk shops,
+  /// collectors and junk shops see the households they collected from.
+  /// Newest first. Used for the automatic Suki list.
+  List<({String uid, int pickups, DateTime last})> pickupPartners() {
+    final me = _uid;
+    if (me == null) return const [];
+    final byUid = <String, ({String uid, int pickups, DateTime last})>{};
+    for (final p in _posts) {
+      if (p.status != PostStatus.collected && p.status != PostStatus.sold) {
+        continue;
+      }
+      final String? other;
+      if (p.householdUid == me) {
+        other = p.acceptedProviderUid;
+      } else if (p.acceptedProviderUid == me) {
+        other = p.householdUid;
+      } else {
+        other = null;
+      }
+      if (other == null || other == me) continue;
+      final when = p.completedAt ?? p.createdAt;
+      final old = byUid[other];
+      byUid[other] = (
+        uid: other,
+        pickups: (old?.pickups ?? 0) + 1,
+        last: old == null || when.isAfter(old.last) ? when : old.last,
+      );
+    }
+    return byUid.values.toList()..sort((a, b) => b.last.compareTo(a.last));
   }
 
   RecyclablePost? postById(String id) {
@@ -336,13 +394,7 @@ class PostStore extends ChangeNotifier {
   }
 
   List<PostMessage> messagesFor(String postId, String username) =>
-      _messages
-          .where(
-            (m) =>
-                m.postId == postId &&
-                (m.fromUsername == username || m.toUsername == username),
-          )
-          .toList()
+      _messages.where((m) => m.postId == postId).toList()
         ..sort((a, b) => a.sentAt.compareTo(b.sentAt));
 
   /// FIX: the other party's uid comes straight from the post instead of a
@@ -828,12 +880,33 @@ class PostStore extends ChangeNotifier {
       'cancelledBy': by,
       'updatedAt': FieldValue.serverTimestamp(),
     });
-    batch.set(_db.collection('collections').doc(post.id), {
-      'status': 'cancelled',
-      'cancelReason': cleanReason,
-      'cancelledBy': uid,
-      'updatedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+    // Only accepted collections have a collection record.
+    if (post.acceptedProviderUid != null) {
+      batch.set(_db.collection('collections').doc(post.id), {
+        'status': 'cancelled',
+        'cancelReason': cleanReason,
+        'cancelledBy': uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    }
+    // An open post: tell every collector and junk shop that sent an offer.
+    if (post.status == PostStatus.posted && uid == post.householdUid) {
+      for (final offer in post.offers) {
+        final offerUid = offer.providerUid;
+        if (offerUid == null || offer.status == OfferStatus.declined) continue;
+        _batchNotification(
+          batch,
+          id: 'post-${post.id}-cancelled-$offerUid',
+          fromUid: uid,
+          toUid: offerUid,
+          toUsername: offer.collectorUsername,
+          message:
+              'The household cancelled the ${post.material} post you sent an '
+              'offer for. Reason: $cleanReason',
+          postId: post.id,
+        );
+      }
+    }
     if (post.acceptedProviderUid != null) {
       _batchNotification(
         batch,
@@ -845,7 +918,8 @@ class PostStore extends ChangeNotifier {
         toUsername: uid == post.householdUid
             ? post.collectorUsername ?? 'Accepted provider'
             : post.householdUsername,
-        message: 'The ${post.material} collection was cancelled.',
+        message:
+            'The ${post.material} collection was cancelled. Reason: $cleanReason',
         postId: post.id,
       );
     }
@@ -1134,7 +1208,17 @@ class PostStore extends ChangeNotifier {
             if (!_postSourceIds.values.any(
               (set) => set.contains(change.doc.id),
             )) {
-              _posts.removeWhere((post) => post.id == change.doc.id);
+              final index = _posts.indexWhere((p) => p.id == change.doc.id);
+              final gone = index == -1 ? null : _posts[index];
+              // A post I sent an offer on stays visible as "not available"
+              // instead of disappearing.
+              if (gone != null &&
+                  gone.householdUid != _uid &&
+                  gone.offers.any((o) => o.providerUid == _uid)) {
+                gone.takenByOther = true;
+              } else {
+                _posts.removeWhere((post) => post.id == change.doc.id);
+              }
             }
             continue;
           }
@@ -1172,7 +1256,10 @@ class PostStore extends ChangeNotifier {
             unawaited(_loadPrivateDetails(post));
           }
           _watchOffers(post);
-          if (post.status == PostStatus.accepted &&
+          // Keep loading the chat after the pickup is finished or
+          // cancelled, so the conversation history never disappears.
+          if ((post.status == PostStatus.accepted || post.status.isClosed) &&
+              post.acceptedProviderUid != null &&
               (post.householdUid == _uid || post.acceptedProviderUid == _uid)) {
             _watchPostMessages(post.id, _uid!);
           }
@@ -1205,7 +1292,71 @@ class PostStore extends ChangeNotifier {
     }, onError: (Object error) => _reportSyncError('Offers', error));
   }
 
-  String get _currentUsername => _username;
+  PostMessage _postMessageFromDoc(
+    String postId,
+    QueryDocumentSnapshot<Map<String, dynamic>> doc,
+  ) {
+    final data = doc.data();
+    return PostMessage(
+      id: doc.id,
+      postId: postId,
+      fromUsername: (data['fromUsername'] as String?) ?? '',
+      fromName: (data['fromName'] as String?) ?? '',
+      toUsername: (data['toUsername'] as String?) ?? '',
+      text: (data['text'] as String?) ?? '',
+      photoUrl: data['photoUrl'] as String?,
+      read: data['read'] == true,
+      sentAt: _date(data['sentAt']),
+    );
+  }
+
+  /// Replaces one side (sent or received) of a post chat. Only the two
+  /// people in the collection can read it, so no username filter is needed.
+  void _setMessageSide(String postId, String side, List<PostMessage> list) {
+    final sides = _messageSnapshots.putIfAbsent(postId, () => {});
+    sides[side] = list;
+    _messages.removeWhere((message) => message.postId == postId);
+    final seen = <String>{};
+    for (final part in sides.values) {
+      for (final message in part) {
+        if (seen.add(message.id)) _messages.add(message);
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Loads the saved chat of a collection once (also after the pickup is
+  /// collected, sold or cancelled) and keeps it live. Returns an error
+  /// message, or null when it worked.
+  Future<String?> loadPostMessages(String postId) async {
+    final uid = _uid;
+    if (uid == null) return null;
+    _watchPostMessages(postId, uid);
+    final ref = _db
+        .collection('conversations')
+        .doc(postId)
+        .collection('messages');
+    try {
+      final snaps = await Future.wait([
+        ref.where('fromUid', isEqualTo: uid).get(),
+        ref.where('toUid', isEqualTo: uid).get(),
+      ]);
+      _setMessageSide(
+        postId,
+        'from',
+        snaps[0].docs.map((doc) => _postMessageFromDoc(postId, doc)).toList(),
+      );
+      _setMessageSide(
+        postId,
+        'to',
+        snaps[1].docs.map((doc) => _postMessageFromDoc(postId, doc)).toList(),
+      );
+      return null;
+    } catch (error) {
+      debugPrint('Loading messages for $postId failed: $error');
+      return 'Could not load the messages: $error';
+    }
+  }
 
   void _watchPostMessages(String postId, String uid) {
     if (_messageSubscriptions.containsKey(postId)) return;
@@ -1219,35 +1370,11 @@ class PostStore extends ChangeNotifier {
       String direction,
       QuerySnapshot<Map<String, dynamic>> snapshot,
     ) {
-      final postMessages = <PostMessage>[];
-      for (final doc in snapshot.docs) {
-        final data = doc.data();
-        postMessages.add(
-          PostMessage(
-            id: doc.id,
-            postId: postId,
-            fromUsername: (data['fromUsername'] as String?) ?? '',
-            fromName: (data['fromName'] as String?) ?? '',
-            toUsername: (data['toUsername'] as String?) ?? '',
-            text: (data['text'] as String?) ?? '',
-            photoUrl: data['photoUrl'] as String?,
-            read: data['read'] == true,
-            sentAt: _date(data['sentAt']),
-          ),
-        );
-      }
-      final sides = _messageSnapshots.putIfAbsent(postId, () => {});
-      sides[direction] = postMessages;
-      _messages.removeWhere(
-        (message) =>
-            message.postId == postId &&
-            (message.fromUsername == _currentUsername ||
-                message.toUsername == _currentUsername),
+      _setMessageSide(
+        postId,
+        direction,
+        snapshot.docs.map((doc) => _postMessageFromDoc(postId, doc)).toList(),
       );
-      for (final side in sides.values) {
-        _messages.addAll(side);
-      }
-      notifyListeners();
     }
 
     subscriptions.add(
@@ -1256,8 +1383,7 @@ class PostStore extends ChangeNotifier {
           .snapshots()
           .listen(
             (snapshot) => onSnapshot('from', snapshot),
-            onError: (Object e) =>
-                debugPrint('Post messages (from) for $postId failed: $e'),
+            onError: (Object e) => _reportSyncError('Messages', e),
           ),
     );
     subscriptions.add(
@@ -1266,8 +1392,7 @@ class PostStore extends ChangeNotifier {
           .snapshots()
           .listen(
             (snapshot) => onSnapshot('to', snapshot),
-            onError: (Object e) =>
-                debugPrint('Post messages (to) for $postId failed: $e'),
+            onError: (Object e) => _reportSyncError('Messages', e),
           ),
     );
     _messageSubscriptions[postId] = subscriptions;

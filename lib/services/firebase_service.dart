@@ -132,25 +132,29 @@ class FirebaseService {
 
     await db.collection('users').doc(firebaseUser.uid).set(profile);
 
+    // Upload the ID front, ID back and permit at the same time so the
+    // documents are saved before the person leaves the screen.
     final documentData = <String, dynamic>{};
-    await _uploadDocument(
-      uid: firebaseUser.uid,
-      document: user.idDocument,
-      key: 'idFront',
-      output: documentData,
-    );
-    await _uploadDocument(
-      uid: firebaseUser.uid,
-      document: user.idBackDocument,
-      key: 'idBack',
-      output: documentData,
-    );
-    await _uploadDocument(
-      uid: firebaseUser.uid,
-      document: user.permitDocument,
-      key: 'permit',
-      output: documentData,
-    );
+    await Future.wait([
+      _uploadDocument(
+        uid: firebaseUser.uid,
+        document: user.idDocument,
+        key: 'idFront',
+        output: documentData,
+      ),
+      _uploadDocument(
+        uid: firebaseUser.uid,
+        document: user.idBackDocument,
+        key: 'idBack',
+        output: documentData,
+      ),
+      _uploadDocument(
+        uid: firebaseUser.uid,
+        document: user.permitDocument,
+        key: 'permit',
+        output: documentData,
+      ),
+    ]);
     await db.collection('users').doc(firebaseUser.uid).set({
       ...documentData,
       'documentsSubmitted': true,
@@ -384,6 +388,8 @@ class FirebaseService {
         mediaId: 'profile_$uid',
         bytes: profilePhoto,
         extension: extension,
+        // Profile pictures are shown small, so 512 px is plenty and fast.
+        maxSide: 512,
       );
       values['profilePhotoPath'] = 'users/$uid/profile/profile_image';
       values['profilePhotoUrl'] = photoUrl;
@@ -618,8 +624,8 @@ class FirebaseService {
           'toUsername': target['username'],
           'toRole': target['role'],
           'postId': postId,
-          'stars': stars,
-          'comment': comment,
+          'stars': stars.clamp(1, 5),
+          'comment': comment.length > 200 ? comment.substring(0, 200) : comment,
           'createdAt': FieldValue.serverTimestamp(),
         });
   }
@@ -657,18 +663,28 @@ class FirebaseService {
     });
     if (hasOpenReport) throw const DuplicateReportException();
 
+    // The rules check these values against the saved accounts, so read
+    // them from Firestore instead of trusting possibly stale local copies.
+    final snaps = await Future.wait([
+      db.collection('users').doc(reporterUid).get(),
+      db.collection('publicProfiles').doc(reportedUid).get(),
+    ]);
+    final me = snaps[0].data() ?? const <String, dynamic>{};
+    final target = snaps[1].data() ?? const <String, dynamic>{};
+    final details = report.details.trim();
+    final reason = report.reason.trim();
     final ref = db.collection('reports').doc();
     await ref.set({
       'reporterUid': reporterUid,
-      'reporterName': report.reporter.fullName,
-      'reporterUsername': report.reporter.username,
-      'reporterRole': report.reporter.role.name,
+      'reporterName': me['fullName'] ?? report.reporter.fullName,
+      'reporterUsername': me['username'] ?? report.reporter.username,
+      'reporterRole': me['role'] ?? report.reporter.role.name,
       'reportedUid': reportedUid,
-      'reportedName': report.reported.fullName,
-      'reportedUsername': report.reported.username,
-      'reportedRole': report.reported.role.name,
-      'reason': report.reason,
-      'details': report.details,
+      'reportedName': target['username'] ?? report.reported.username,
+      'reportedUsername': target['username'] ?? report.reported.username,
+      'reportedRole': target['role'] ?? report.reported.role.name,
+      'reason': reason.length > 80 ? reason.substring(0, 80) : reason,
+      'details': details.length > 300 ? details.substring(0, 300) : details,
       'status': ReportStatus.open.name,
       'adminNote': null,
       'createdAt': FieldValue.serverTimestamp(),
@@ -862,8 +878,6 @@ class FirebaseService {
     output['${key}DocumentUrl'] = url;
     output['${key}DocumentSize'] = document.bytes.length;
   }
-
-
 
   static UploadedDoc? _uploadedDocFromData(
     Map<String, dynamic> data,

@@ -148,7 +148,7 @@ class PublicProfilePage extends StatelessWidget {
                   height: 130,
                   decoration: const BoxDecoration(
                     gradient: LinearGradient(
-                      colors: [Color(0xFF0F5132), Color(0xFF066839)],
+                      colors: [Color(0xFF163832), Color(0xFF2F6B59)],
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     ),
@@ -197,16 +197,22 @@ class PublicProfilePage extends StatelessWidget {
                 const SizedBox(height: 4),
                 Row(
                   children: [
-                    Icon(roleIcon(user.role), size: 16,
-                        color: AppTheme.muted(context)),
+                    Icon(
+                      roleIcon(user.role),
+                      size: 16,
+                      color: AppTheme.muted(context),
+                    ),
                     const SizedBox(width: 6),
                     Text(
                       user.role.label,
                       style: TextStyle(color: AppTheme.muted(context)),
                     ),
                     const SizedBox(width: 12),
-                    Icon(Icons.event_outlined, size: 16,
-                        color: AppTheme.muted(context)),
+                    Icon(
+                      Icons.event_outlined,
+                      size: 16,
+                      color: AppTheme.muted(context),
+                    ),
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
@@ -267,9 +273,7 @@ class PublicProfilePage extends StatelessWidget {
                                 ? Icons.lock_outline
                                 : Icons.star_rounded,
                           ),
-                          label: Text(
-                            mine == null ? 'Rate' : 'Edit my rating',
-                          ),
+                          label: Text(mine == null ? 'Rate' : 'Edit my rating'),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -403,19 +407,17 @@ class PublicProfilePage extends StatelessWidget {
                                     final ok = await confirmDialog(
                                       context,
                                       title: 'Remove this review?',
-                                      message:
-                                          'This permanently deletes the rating and comment.',
+                                      message: 'This permanently deletes the rating and comment.',
                                       confirmLabel: 'Remove',
                                       danger: true,
                                     );
                                     if (ok) {
                                       final error = await app.deleteRating(r);
                                       if (error != null && context.mounted) {
-                                        ScaffoldMessenger.of(
-                                          context,
-                                        ).showSnackBar(
-                                          SnackBar(content: Text(error)),
-                                        );
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                              SnackBar(content: Text(error)),
+                                            );
                                       }
                                     }
                                   },
@@ -451,9 +453,8 @@ class PublicProfilePage extends StatelessWidget {
               minHeight: 8,
               borderRadius: BorderRadius.circular(8),
               color: const Color(0xFFF5A623),
-              backgroundColor: Theme.of(
-                context,
-              ).colorScheme.onSurface.withValues(alpha: 0.10),
+              backgroundColor: Theme.of(context).colorScheme.onSurface
+                  .withValues(alpha: 0.10),
             ),
           ),
           SizedBox(width: 30, child: Text('$count', textAlign: TextAlign.end)),

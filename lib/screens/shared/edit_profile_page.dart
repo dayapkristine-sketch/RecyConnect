@@ -10,6 +10,7 @@ import '../../models/user_model.dart';
 import '../../providers/app_provider.dart';
 import '../../widgets/header_background.dart';
 import '../../services/media_service.dart';
+import '../../widgets/photo_crop_page.dart';
 import 'location_picker_page.dart';
 
 class EditProfilePage extends StatefulWidget {
@@ -27,6 +28,8 @@ class _EditProfilePageState extends State<EditProfilePage> {
   Uint8List? _photo;
   String _photoExtension = 'jpg';
   bool _saving = false;
+  // Only upload the photo again when the user picked a new one.
+  bool _photoChanged = false;
   LatLng? _dropOff;
   bool _dropOffChanged = false;
 
@@ -77,26 +80,58 @@ class _EditProfilePageState extends State<EditProfilePage> {
     if (_saving) return;
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
+    final messenger = ScaffoldMessenger.of(context);
     final error = await context.read<AppProvider>().updateProfile(
       fullName: _name.text,
       phone: _phone.text,
       address: _address.text,
-      profilePhoto: _photo,
+      profilePhoto: _photoChanged ? _photo : null,
       profilePhotoExtension: _photoExtension,
       dropOff: _dropOffChanged ? _dropOff : null,
     );
     if (!mounted) return;
     setState(() => _saving = false);
     if (error != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error)));
+      messenger.showSnackBar(SnackBar(content: Text(error)));
       return;
     }
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Your profile was updated.')),
+    );
     Navigator.pop(context);
   }
 
+  Future<void> _pickPhoto() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.image,
+      withData: true,
+    );
+    final bytes = result?.files.single.bytes;
+    if (bytes == null || !mounted) return;
+    // Let the user move and zoom the photo, then confirm it.
+    final cropped = await Navigator.push<Uint8List>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PhotoCropPage(bytes: bytes, title: 'Adjust your photo'),
+      ),
+    );
+    if (cropped == null || !mounted) return;
+    setState(() {
+      _photo = cropped;
+      _photoExtension = 'png';
+      _photoChanged = true;
+    });
+  }
+
+  bool get _isAdmin =>
+      context.read<AppProvider>().currentUser?.role == UserRole.admin;
+
   String? _required(String? value) =>
       value == null || value.trim().isEmpty ? 'Required' : null;
+
+  /// The admin account does not need a phone number or address.
+  String? _requiredUnlessAdmin(String? value) =>
+      _isAdmin ? null : _required(value);
 
   @override
   Widget build(BuildContext context) {
@@ -140,21 +175,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
                     right: 0,
                     bottom: 0,
                     child: IconButton.filled(
-                      onPressed: () async {
-                        final result = await FilePicker.platform.pickFiles(
-                          type: FileType.image,
-                          withData: true,
-                        );
-                        final bytes = result?.files.single.bytes;
-                        if (bytes != null && mounted) {
-                          setState(() {
-                            _photo = bytes;
-                            _photoExtension =
-                                result!.files.single.extension?.toLowerCase() ??
-                                'jpg';
-                          });
-                        }
-                      },
+                      onPressed: _saving ? null : _pickPhoto,
                       icon: const Icon(Icons.camera_alt_outlined, size: 18),
                     ),
                   ),
@@ -162,13 +183,21 @@ class _EditProfilePageState extends State<EditProfilePage> {
               ),
             ),
             const SizedBox(height: 16),
-            const Text(
-              'Your name, phone, email and address are private. Other users '
-              'only see your username, photo, role and ratings. Your phone '
-              'and pinned house are shared only with the collector or junk '
-              'shop whose offer you accept.',
-              style: TextStyle(height: 1.4),
-            ),
+            Text(switch (context.read<AppProvider>().currentUser?.role) {
+              UserRole.household =>
+                'Your name, phone, email and address are private. Other '
+                    'users only see your username, photo, role and ratings. '
+                    'Your phone and pinned house are shared only with the '
+                    'collector or junk shop whose offer you accept.',
+              UserRole.collector || UserRole.junkShop =>
+                'Your name, phone, email and address are private. Other '
+                    'users only see your username, photo, role, ratings and '
+                    'your public drop-off point. Your phone is shared only '
+                    'with households after they accept your offer.',
+              _ =>
+                'This is the administrator account. Your details are not '
+                    'shown to households, collectors or junk shops.',
+            }, style: const TextStyle(height: 1.4)),
             const SizedBox(height: 20),
             TextFormField(
               initialValue: context.read<AppProvider>().currentUser?.email,
@@ -196,17 +225,26 @@ class _EditProfilePageState extends State<EditProfilePage> {
                 labelText: 'Phone number',
                 prefixIcon: Icon(Icons.phone_outlined),
               ),
-              validator: _required,
+              validator: _requiredUnlessAdmin,
             ),
             const SizedBox(height: 14),
             TextFormField(
               controller: _address,
               maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: 'Address / shop address',
-                prefixIcon: Icon(Icons.location_on_outlined),
+              decoration: InputDecoration(
+                // Label matches the role: only junk shops have a shop.
+                labelText: switch (context
+                    .read<AppProvider>()
+                    .currentUser
+                    ?.role) {
+                  UserRole.junkShop => 'Shop address',
+                  UserRole.household => 'Home address',
+                  UserRole.admin => 'Office address',
+                  _ => 'Address',
+                },
+                prefixIcon: const Icon(Icons.location_on_outlined),
               ),
-              validator: _required,
+              validator: _requiredUnlessAdmin,
             ),
             if (context.read<AppProvider>().currentUser?.role ==
                     UserRole.collector ||

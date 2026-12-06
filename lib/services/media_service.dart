@@ -23,14 +23,25 @@ class MediaService {
   static bool isImageExtension(String ext) =>
       const {'jpg', 'jpeg', 'png', 'webp', 'gif'}.contains(ext.toLowerCase());
 
-  /// Shrinks large photos to at most 1280 px and JPEG quality 70.
+  /// Shrinks large photos to at most [maxSide] px and JPEG quality 70-75.
   /// Other files are returned unchanged.
   static Future<(Uint8List, String)> compress(
     Uint8List bytes,
-    String extension,
-  ) async {
+    String extension, {
+    int maxSide = 1280,
+  }) async {
     if (!isImageExtension(extension) || bytes.length <= 300 * 1024) {
       return (bytes, extension);
+    }
+    // Fast path: the platform decoder (browser/Android) resizes while
+    // decoding, so only the small image is encoded in Dart.
+    try {
+      final result = await _shrinkFast(bytes, maxSide);
+      if (result != null && result.length < bytes.length) {
+        return (result, 'jpg');
+      }
+    } catch (error) {
+      debugPrint('Fast photo resize failed: $error');
     }
     try {
       final result = await compute(_shrink, bytes);
@@ -42,6 +53,43 @@ class MediaService {
     }
     return (bytes, extension);
   }
+
+  static Future<Uint8List?> _shrinkFast(Uint8List bytes, int maxSide) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    final descriptor = await ui.ImageDescriptor.encoded(buffer);
+    final w = descriptor.width, h = descriptor.height;
+    if (w <= 0 || h <= 0) return null;
+    final scale = (w > h ? w : h) > maxSide ? maxSide / (w > h ? w : h) : 1.0;
+    final codec = await descriptor.instantiateCodec(
+      targetWidth: (w * scale).round(),
+      targetHeight: (h * scale).round(),
+    );
+    final frame = await codec.getNextFrame();
+    final image = frame.image;
+    final rgba = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    final width = image.width, height = image.height;
+    image.dispose();
+    codec.dispose();
+    descriptor.dispose();
+    buffer.dispose();
+    if (rgba == null) return null;
+    final small = img.Image.fromBytes(
+      width: width,
+      height: height,
+      bytes: rgba.buffer,
+      numChannels: 4,
+    );
+    return Uint8List.fromList(img.encodeJpg(small, quality: 75));
+  }
+
+  /// Firebase Storage needs the Blaze plan. On the free Spark plan every
+  /// upload first waited for Storage to fail, which made saving slow and
+  /// sometimes lost registration documents when people closed the app.
+  /// Set this to true only after upgrading the project to Blaze.
+  static const bool useFirebaseStorage = false;
+
+  /// After the first refusal the app stops trying Storage.
+  static bool _storageUnavailable = !useFirebaseStorage;
 
   static Uint8List? _shrink(Uint8List bytes) {
     final decoded = img.decodeImage(bytes);
@@ -79,17 +127,26 @@ class MediaService {
     required Uint8List bytes,
     required String extension,
     bool private = false,
+    int maxSide = 1280,
   }) async {
-    final (data, ext) = await compress(bytes, extension);
+    final (data, ext) = await compress(bytes, extension, maxSide: maxSide);
     final contentType = contentTypeFor(ext);
-    try {
-      final ref = FirebaseStorage.instance.ref(storagePath);
-      await ref
-          .putData(data, SettableMetadata(contentType: contentType))
-          .timeout(const Duration(seconds: 40));
-      return await ref.getDownloadURL();
-    } catch (storageError) {
-      debugPrint('Storage upload failed, using Firestore: $storageError');
+    if (!_storageUnavailable) {
+      try {
+        final storage = FirebaseStorage.instance;
+        // The SDK retries for up to 10 minutes by default; that made the
+        // Save button spin for a long time on the free Spark plan.
+        storage.setMaxUploadRetryTime(const Duration(seconds: 5));
+        storage.setMaxOperationRetryTime(const Duration(seconds: 5));
+        final ref = storage.ref(storagePath);
+        await ref
+            .putData(data, SettableMetadata(contentType: contentType))
+            .timeout(const Duration(seconds: 10));
+        return await ref.getDownloadURL().timeout(const Duration(seconds: 5));
+      } catch (storageError) {
+        _storageUnavailable = true;
+        debugPrint('Storage upload failed, using Firestore: $storageError');
+      }
     }
     if (data.length > maxFirestoreBytes) {
       throw MediaTooLargeException(data.length);

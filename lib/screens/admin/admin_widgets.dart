@@ -6,9 +6,9 @@ import '../../models/user_model.dart';
 import '../../services/media_service.dart';
 
 class AdminColors {
-  static const deep = Color(0xFF0F5132);
-  static const mid = Color(0xFF1B7D4F);
-  static const mint = Color(0xFFE3F1E8);
+  static const deep = Color(0xFF163832);
+  static const mid = Color(0xFF235347);
+  static const mint = Color(0xFFDAF1DE);
 }
 
 IconData roleIcon(UserRole role) {
@@ -29,7 +29,7 @@ Color statusColor(AccountStatus s) {
     case AccountStatus.pending:
       return Colors.orange;
     case AccountStatus.approved:
-      return const Color(0xFF12A594);
+      return const Color(0xFF235347);
     case AccountStatus.rejected:
       return Colors.red;
     case AccountStatus.suspended:
@@ -356,7 +356,7 @@ class AutoCheckChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = ready ? const Color(0xFF12A594) : Colors.orange.shade800;
+    final color = ready ? const Color(0xFF235347) : Colors.orange.shade800;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(

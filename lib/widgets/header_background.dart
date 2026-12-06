@@ -14,7 +14,7 @@ class HeaderBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Light status-bar icons so the clock/battery stay visible on dark green.
+    // Light status-bar icons so the clock/battery stay visible on teal.
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
       child: ClipRRect(
@@ -22,39 +22,10 @@ class HeaderBackground extends StatelessWidget {
         child: Stack(
           children: [
             Positioned.fill(
-              child: Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [Color(0xFF0F5132), Color(0xFF066839), Color(0xFF1B7D4F)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                ),
-              ),
-            ),
-            // Soft recycling-circle shapes instead of the old leaf photo.
-            Positioned(
-              right: -40,
-              top: -30,
-              child: Container(
-                width: 160,
-                height: 160,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white.withValues(alpha: 0.08),
-                ),
-              ),
-            ),
-            Positioned(
-              left: -30,
-              bottom: -50,
-              child: Container(
-                width: 120,
-                height: 120,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white.withValues(alpha: 0.06),
-                ),
+              child: Image.asset(
+                'assets/images/recyconnect_auth_bg_new.jpg',
+                fit: BoxFit.cover,
+                alignment: Alignment.topCenter,
               ),
             ),
             child,
@@ -89,19 +60,39 @@ class HeaderAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AppBar(
-      title: title,
-      leading: leading,
-      actions: actions,
-      bottom: bottom,
-      automaticallyImplyLeading: automaticallyImplyLeading,
-      foregroundColor: Colors.white,
-      backgroundColor: Colors.transparent,
-      surfaceTintColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: HeaderBackground(
-        radius: 0,
-        child: const SizedBox.expand(),
+    // White tab labels and text buttons so they stay readable on the
+    // colored header (they used to be teal on teal).
+    final theme = Theme.of(context);
+    return Theme(
+      data: theme.copyWith(
+        tabBarTheme: const TabBarThemeData(
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white70,
+          indicatorColor: Colors.white,
+          dividerColor: Colors.transparent,
+          labelStyle: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+            foregroundColor: Colors.white,
+            disabledForegroundColor: Colors.white54,
+          ),
+        ),
+      ),
+      child: AppBar(
+        title: title,
+        leading: leading,
+        actions: actions,
+        bottom: bottom,
+        automaticallyImplyLeading: automaticallyImplyLeading,
+        foregroundColor: Colors.white,
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        flexibleSpace: HeaderBackground(
+          radius: 0,
+          child: const SizedBox.expand(),
+        ),
       ),
     );
   }

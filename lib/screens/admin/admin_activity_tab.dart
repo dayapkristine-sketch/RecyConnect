@@ -179,19 +179,19 @@ class _AdminActivityTabState extends State<AdminActivityTab> {
       case LogType.registration:
         return (Icons.person_add_alt_1, Colors.blue);
       case LogType.approval:
-        return (Icons.check_circle_outline, const Color(0xFF12A594));
+        return (Icons.check_circle_outline, const Color(0xFF235347));
       case LogType.rejection:
         return (Icons.cancel_outlined, Colors.red);
       case LogType.suspension:
         return (Icons.block, Colors.blueGrey);
       case LogType.reactivation:
-        return (Icons.restart_alt, const Color(0xFF12A594));
+        return (Icons.restart_alt, const Color(0xFF235347));
       case LogType.roleChange:
         return (Icons.swap_horiz, Colors.purple);
       case LogType.deletion:
         return (Icons.delete_outline, Colors.red);
       case LogType.login:
-        return (Icons.login, const Color(0xFF1B7D4F));
+        return (Icons.login, const Color(0xFF235347));
       case LogType.failedLogin:
         return (Icons.warning_amber_rounded, Colors.orange);
       case LogType.settings:

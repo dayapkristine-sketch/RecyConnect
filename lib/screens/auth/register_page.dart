@@ -135,8 +135,8 @@ class _RegisterPageState extends State<RegisterPage> {
             : 'Attach valid ID (front + back)',
       ),
       style: OutlinedButton.styleFrom(
-        foregroundColor: const Color(0xFF6FCF97),
-        side: const BorderSide(color: Color(0xFF6FCF97)),
+        foregroundColor: const Color(0xFF8EB69B),
+        side: const BorderSide(color: Color(0xFF8EB69B)),
         padding: const EdgeInsets.symmetric(vertical: 14),
       ),
     );
@@ -151,8 +151,8 @@ class _RegisterPageState extends State<RegisterPage> {
         overflow: TextOverflow.ellipsis,
       ),
       style: OutlinedButton.styleFrom(
-        foregroundColor: const Color(0xFF6FCF97),
-        side: const BorderSide(color: Color(0xFF6FCF97)),
+        foregroundColor: const Color(0xFF8EB69B),
+        side: const BorderSide(color: Color(0xFF8EB69B)),
         padding: const EdgeInsets.symmetric(vertical: 14),
       ),
     );
@@ -238,7 +238,7 @@ class _RegisterPageState extends State<RegisterPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: AppBackground(
-        assetPath: 'assets/images/green_envi.jpg',
+        assetPath: 'assets/images/recyconnect_auth_bg_new.jpg',
         child: SafeArea(
           child: Stack(
             children: [
@@ -449,7 +449,7 @@ class _RegisterPageState extends State<RegisterPage> {
                             CheckboxListTile(
                               contentPadding: EdgeInsets.zero,
                               value: _accepted,
-                              activeColor: const Color(0xFF6FCF97),
+                              activeColor: const Color(0xFF8EB69B),
                               checkColor: Colors.black,
                               title: const Text(
                                 'I confirm that the information I provided is correct.',
@@ -465,7 +465,7 @@ class _RegisterPageState extends State<RegisterPage> {
                             CheckboxListTile(
                               contentPadding: EdgeInsets.zero,
                               value: _privacyAccepted,
-                              activeColor: const Color(0xFF6FCF97),
+                              activeColor: const Color(0xFF8EB69B),
                               checkColor: Colors.black,
                               title: const Text(
                                 'I have read and agree to the Privacy Notice, '
@@ -480,15 +480,14 @@ class _RegisterPageState extends State<RegisterPage> {
                                 child: TextButton(
                                   style: TextButton.styleFrom(
                                     padding: EdgeInsets.zero,
-                                    foregroundColor: const Color(0xFF6FCF97),
+                                    foregroundColor: const Color(0xFF8EB69B),
                                   ),
                                   onPressed: () => showPrivacyNotice(context),
                                   child: const Text('Read the Privacy Notice'),
                                 ),
                               ),
-                              onChanged: (v) => setState(
-                                () => _privacyAccepted = v ?? false,
-                              ),
+                              onChanged: (v) =>
+                                  setState(() => _privacyAccepted = v ?? false),
                               controlAffinity: ListTileControlAffinity.leading,
                             ),
                             const SizedBox(height: 12),
@@ -497,8 +496,8 @@ class _RegisterPageState extends State<RegisterPage> {
                               child: FilledButton(
                                 onPressed: _submit,
                                 style: FilledButton.styleFrom(
-                                  backgroundColor: const Color(0xFF6FCF97),
-                                  foregroundColor: const Color(0xFF18392B),
+                                  backgroundColor: const Color(0xFF8EB69B),
+                                  foregroundColor: const Color(0xFF0B2B26),
                                 ),
                                 child: const Text(
                                   'SUBMIT REGISTRATION',
@@ -526,7 +525,7 @@ class _RegisterPageState extends State<RegisterPage> {
   InputDecoration _decoration(String label, IconData icon) => InputDecoration(
     labelText: label,
     labelStyle: const TextStyle(color: Colors.white70),
-    prefixIcon: Icon(icon, color: const Color(0xFF6FCF97)),
+    prefixIcon: Icon(icon, color: const Color(0xFF8EB69B)),
     filled: true,
     fillColor: Colors.white.withValues(alpha: 0.20),
     border: OutlineInputBorder(borderRadius: BorderRadius.circular(13)),

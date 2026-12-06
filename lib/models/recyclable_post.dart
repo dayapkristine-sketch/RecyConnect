@@ -144,6 +144,11 @@ class RecyclablePost {
   DateTime? completedAt;
   bool requiresPrivacyMigration;
   bool privateDetailsLoaded;
+
+  /// True on a collector's or junk shop's phone when they sent an offer but
+  /// the household chose someone else or closed the post. The post stays
+  /// visible to them, but new offers are not possible.
+  bool takenByOther = false;
   String? privateDetailsError;
 
   String get quantityLabel =>

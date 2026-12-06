@@ -200,8 +200,7 @@ class _RequestDetailsPageState extends State<RequestDetailsPage> {
             ],
           ),
           const SizedBox(height: 16),
-          if (revealed)
-            _row(Icons.near_me_outlined, 'Distance', fmtKm(km)),
+          if (revealed) _row(Icons.near_me_outlined, 'Distance', fmtKm(km)),
           _row(Icons.schedule, 'Schedule', post.scheduleLabel),
           _row(
             Icons.place_outlined,
@@ -272,7 +271,18 @@ class _RequestDetailsPageState extends State<RequestDetailsPage> {
           ],
 
           // ---------------- status specific section
-          if (post.status == PostStatus.posted) ...[
+          if (post.takenByOther)
+            const Card(
+              child: ListTile(
+                leading: Icon(Icons.info_outline),
+                title: Text('No longer available'),
+                subtitle: Text(
+                  'The household chose another offer or closed this post. '
+                  'You can no longer send an offer.',
+                ),
+              ),
+            )
+          else if (post.status == PostStatus.posted) ...[
             const Text(
               'Send a price offer',
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),

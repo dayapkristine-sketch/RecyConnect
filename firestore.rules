@@ -75,12 +75,11 @@ service cloud.firestore {
     }
 
     match /users/{uid} {
-      // Approved provider directory entries are readable so households can
-      // notify every collector and junkshop when a post is created.
-      allow read: if isOwner(uid) || isAdmin() ||
-        (isApprovedMember() &&
-         resource.data.status == 'approved' &&
-         (resource.data.role == 'collector' || resource.data.role == 'junkShop'));
+      // Private account data (name, phone, address, email, documents) is
+      // readable only by the owner and the admin. Everyone else uses
+      // /publicProfiles, which holds only username, photo, role and the
+      // verified flag.
+      allow read: if isOwner(uid) || isAdmin();
       allow create: if isOwner(uid) &&
         request.resource.data.uid == request.auth.uid &&
         request.resource.data.role in ['household', 'collector', 'junkShop'] &&
@@ -91,8 +90,15 @@ service cloud.firestore {
         (isOwner(uid) &&
          request.resource.data.role == resource.data.role &&
          request.resource.data.status == resource.data.status &&
-         request.resource.data.emailVerified == resource.data.emailVerified &&
+         (request.resource.data.emailVerified == resource.data.emailVerified ||
+          (request.resource.data.emailVerified == true &&
+           request.auth.token.email_verified == true)) &&
+         (!('dropOffLatitude' in request.resource.data) ||
+          request.resource.data.dropOffLatitude is number) &&
+         (!('dropOffLongitude' in request.resource.data) ||
+          request.resource.data.dropOffLongitude is number) &&
          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+           'emailVerified', 'dropOffLatitude', 'dropOffLongitude',
            'fullName', 'phone', 'address', 'profilePhotoPath',
            'profilePhotoUrl', 'updatedAt', 'lastActive', 'documentsSubmitted',
            'idFrontDocumentName', 'idBackDocumentName', 'permitDocumentName',
@@ -114,31 +120,41 @@ service cloud.firestore {
         allow delete: if isOwner(uid) || isAdmin();
       }
 
+      // Ratings: only after a finished pickup (collected or sold) between
+      // the two accounts, in either direction. One rating per rater per
+      // account; rating again replaces it.
       match /ratings/{raterUid} {
         allow read: if isApprovedMember() || isAdmin();
         allow create, update: if isApprovedMember() &&
           raterUid == request.auth.uid &&
           uid != request.auth.uid &&
           get(/databases/$(database)/documents/users/$(uid)).data.status == 'approved' &&
-          get(/databases/$(database)/documents/users/$(uid)).data.role in
-            ['collector', 'junkShop'] &&
-          request.resource.data.fromName ==
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.fullName &&
+          request.resource.data.keys().hasOnly([
+            'fromUid', 'fromName', 'fromUsername', 'fromRole',
+            'toUid', 'toName', 'toUsername', 'toRole',
+            'postId', 'stars', 'comment', 'createdAt'
+          ]) &&
+          request.resource.data.postId is string &&
+          exists(/databases/$(database)/documents/collections/$(request.resource.data.postId)) &&
+          get(/databases/$(database)/documents/collections/$(request.resource.data.postId)).data.status in ['collected', 'sold'] &&
+          (
+            (get(/databases/$(database)/documents/collections/$(request.resource.data.postId)).data.householdId == request.auth.uid &&
+             get(/databases/$(database)/documents/collections/$(request.resource.data.postId)).data.providerId == uid) ||
+            (get(/databases/$(database)/documents/collections/$(request.resource.data.postId)).data.providerId == request.auth.uid &&
+             get(/databases/$(database)/documents/collections/$(request.resource.data.postId)).data.householdId == uid)
+          ) &&
+          request.resource.data.fromName is string &&
+          request.resource.data.fromName.size() <= 100 &&
+          request.resource.data.toName is string &&
+          request.resource.data.toName.size() <= 100 &&
           request.resource.data.fromUsername ==
             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.username &&
           request.resource.data.fromRole ==
             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role &&
-          request.resource.data.toName ==
-            get(/databases/$(database)/documents/users/$(uid)).data.fullName &&
           request.resource.data.toUsername ==
             get(/databases/$(database)/documents/users/$(uid)).data.username &&
           request.resource.data.toRole ==
             get(/databases/$(database)/documents/users/$(uid)).data.role &&
-          request.resource.data.keys().hasOnly([
-            'fromUid', 'fromName', 'fromUsername', 'fromRole',
-            'toUid', 'toName', 'toUsername', 'toRole',
-            'stars', 'comment', 'createdAt'
-          ]) &&
           request.resource.data.fromUid == request.auth.uid &&
           request.resource.data.toUid == uid &&
           request.resource.data.stars is int &&
@@ -154,6 +170,58 @@ service cloud.firestore {
     // Without this, loadRatings() is always denied and averages show 0.
     match /{path=**}/ratings/{raterUid} {
       allow read: if isApprovedMember() || isAdmin();
+    }
+
+    // Public part of every account: username, photo, role, verified check,
+    // member since, and (collectors/junk shops) a drop-off pin. The owner
+    // can write it, but cannot mark it verified unless the admin approved
+    // the account, and cannot change the username or role.
+    match /publicProfiles/{uid} {
+      allow read: if isApprovedMember() || isOwner(uid);
+      allow create, update: if isAdmin() ||
+        (isOwner(uid) &&
+         request.resource.data.keys().hasOnly([
+           'uid', 'username', 'role', 'photoUrl', 'verified',
+           'dropOffLatitude', 'dropOffLongitude', 'memberSince', 'updatedAt'
+         ]) &&
+         request.resource.data.uid == uid &&
+         request.resource.data.username ==
+           get(/databases/$(database)/documents/users/$(uid)).data.username &&
+         request.resource.data.role ==
+           get(/databases/$(database)/documents/users/$(uid)).data.role &&
+         request.resource.data.verified ==
+           (get(/databases/$(database)/documents/users/$(uid)).data.status == 'approved') &&
+         (request.resource.data.photoUrl == null ||
+          (request.resource.data.photoUrl is string &&
+           request.resource.data.photoUrl.size() <= 2048)) &&
+         (request.resource.data.dropOffLatitude == null ||
+          request.resource.data.dropOffLatitude is number) &&
+         (request.resource.data.dropOffLongitude == null ||
+          request.resource.data.dropOffLongitude is number));
+      allow delete: if isAdmin();
+    }
+
+    // Photos and documents saved in Firestore (used because Cloud Storage
+    // needs the Blaze plan). Private files (ID, permit) are readable only by
+    // the owner and the admin. Public files (profile and post photos) are
+    // readable by approved members.
+    match /media/{mediaId} {
+      allow create: if signedIn() &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.data is string &&
+        request.resource.data.data.size() < 1000000 &&
+        request.resource.data.private is bool;
+      allow update: if signedIn() &&
+        resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.data is string &&
+        request.resource.data.data.size() < 1000000 &&
+        request.resource.data.private is bool;
+      allow read: if isAdmin() ||
+        (signedIn() && resource.data.ownerUid == request.auth.uid) ||
+        (isApprovedMember() && resource.data.private == false);
+      allow delete: if isAdmin() ||
+        (signedIn() && resource.data.ownerUid == request.auth.uid);
     }
 
     // FIX: public username -> uid directory. The users collection hides
@@ -363,7 +431,10 @@ service cloud.firestore {
           resource.data.toUid == request.auth.uid) &&
          (exists(/databases/$(database)/documents/directConversations/$(conversationId))
           ? request.auth.uid in get(/databases/$(database)/documents/directConversations/$(conversationId)).data.memberUids
-          : get(/databases/$(database)/documents/posts/$(conversationId)).data.status == 'accepted' &&
+          // Chat history stays readable after the pickup is finished or
+          // cancelled. New messages are allowed only while it is active.
+          : get(/databases/$(database)/documents/posts/$(conversationId)).data.status in
+              ['accepted', 'collected', 'sold', 'cancelled'] &&
             (get(/databases/$(database)/documents/posts/$(conversationId)).data.householdUid == request.auth.uid ||
              get(/databases/$(database)/documents/posts/$(conversationId)).data.acceptedProviderUid == request.auth.uid)));
       allow create: if isApprovedMember() &&
@@ -441,15 +512,15 @@ service cloud.firestore {
         request.resource.data.reportedUid != request.auth.uid &&
         get(/databases/$(database)/documents/users/$(request.resource.data.reportedUid)).data.status == 'approved' &&
         get(/databases/$(database)/documents/users/$(request.resource.data.reportedUid)).data.role in
-          ['collector', 'junkShop'] &&
+          ['household', 'collector', 'junkShop'] &&
         request.resource.data.reporterName ==
           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.fullName &&
         request.resource.data.reporterUsername ==
           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.username &&
         request.resource.data.reporterRole ==
           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role &&
-        request.resource.data.reportedName ==
-          get(/databases/$(database)/documents/users/$(request.resource.data.reportedUid)).data.fullName &&
+        request.resource.data.reportedName is string &&
+        request.resource.data.reportedName.size() <= 100 &&
         request.resource.data.reportedUsername ==
           get(/databases/$(database)/documents/users/$(request.resource.data.reportedUid)).data.username &&
         request.resource.data.reportedRole ==
@@ -478,6 +549,33 @@ service cloud.firestore {
       allow create: if isApprovedMember() &&
         request.resource.data.actorUid == request.auth.uid;
       allow update, delete: if false;
+    }
+
+    // Admin restore from a backup file (PIT items 16 and 17). Activity
+    // logs are not listed, so the audit trail can never be rewritten.
+    match /{collection}/{docPath=**} {
+      allow create, update: if isAdmin() &&
+        collection in ['users', 'usernames', 'posts', 'collections',
+                       'reports', 'securityReports', 'appConfig',
+                       'publicProfiles'];
+    }
+
+    // Security incident reports (PIT item 18).
+    match /securityReports/{reportId} {
+      allow create: if signedIn() &&
+        request.resource.data.keys().hasOnly([
+          'reporterUid', 'reporterName', 'reporterUsername', 'category',
+          'details', 'status', 'adminNote', 'createdAt'
+        ]) &&
+        request.resource.data.reporterUid == request.auth.uid &&
+        request.resource.data.status == 'open' &&
+        request.resource.data.adminNote == '' &&
+        request.resource.data.details is string &&
+        request.resource.data.details.size() <= 1000 &&
+        request.resource.data.createdAt == request.time;
+      allow read: if isAdmin() ||
+        (signedIn() && resource.data.reporterUid == request.auth.uid);
+      allow update, delete: if isAdmin();
     }
 
     match /{document=**} {

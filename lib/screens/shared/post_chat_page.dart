@@ -7,6 +7,7 @@ import '../../providers/app_provider.dart';
 import '../../providers/post_store.dart';
 import '../../widgets/header_background.dart';
 import '../../services/media_service.dart';
+import 'user_menu.dart';
 
 class PostChatPage extends StatefulWidget {
   const PostChatPage({super.key, required this.post, this.recipientUsername});
@@ -32,6 +33,12 @@ class _PostChatPageState extends State<PostChatPage> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      // Load the saved chat, also for finished collections.
+      context.read<PostStore>().loadPostMessages(widget.post.id).then((error) {
+        if (!mounted || error == null) return;
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error)));
+      });
       context
           .read<PostStore>()
           .markPostMessagesRead(widget.post.id)
@@ -128,13 +135,18 @@ class _PostChatPageState extends State<PostChatPage> {
             color: Theme.of(context).colorScheme.primaryContainer,
             child: ListTile(
               dense: true,
-              leading: const Icon(Icons.handshake_outlined),
+              leading: TappableUserAvatar(
+                radius: 18,
+                user: context.read<AppProvider>().userByUid(
+                  isHousehold ? post.acceptedProviderUid : post.householdUid,
+                ),
+              ),
               title: Text('With $otherName'),
               subtitle: Text(
                 chatOpen
                     ? 'Arrange the pickup time and details here.'
                     : 'This collection is ${post.status.label.toLowerCase()}. '
-                          'Chat is closed.',
+                          'The chat is saved here, but new messages are closed.',
               ),
             ),
           ),

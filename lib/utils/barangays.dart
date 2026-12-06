@@ -71,7 +71,6 @@ String? guessBarangay(String address) {
   return null;
 }
 
-String areaLabelFor(String? barangay) =>
-    barangay == null || barangay.isEmpty
+String areaLabelFor(String? barangay) => barangay == null || barangay.isEmpty
     ? 'Oroquieta City'
     : '$barangay, Oroquieta City';

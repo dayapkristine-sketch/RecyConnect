@@ -45,9 +45,8 @@ class AccountMenuTab extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Text(
               'Menu',
-              style: Theme.of(
-                context,
-              ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+              style: Theme.of(context).textTheme.headlineSmall
+                  ?.copyWith(fontWeight: FontWeight.w800),
             ),
           ),
         ),
@@ -152,7 +151,7 @@ class AccountMenuTab extends StatelessWidget {
             children: [
               _Shortcut(
                 icon: Icons.manage_accounts_outlined,
-                color: const Color(0xFF1B7D4F),
+                color: const Color(0xFF235347),
                 label: 'Edit profile',
                 onTap: () => open(const EditProfilePage()),
               ),
@@ -451,7 +450,11 @@ class SettingsPrivacyPage extends StatelessWidget {
                   ),
                 ),
                 const Divider(height: 1),
-                _detail(Icons.person_outline, 'Full name', orDash(me?.fullName)),
+                _detail(
+                  Icons.person_outline,
+                  'Full name',
+                  orDash(me?.fullName),
+                ),
                 _detail(
                   Icons.alternate_email,
                   'Username',

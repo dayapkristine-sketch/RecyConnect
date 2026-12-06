@@ -13,6 +13,7 @@ import 'admin_settings_page.dart';
 import 'admin_user_detail_page.dart';
 import 'admin_widgets.dart';
 import 'admin_security_page.dart';
+import '../../widgets/profile_widgets.dart';
 
 class AdminHomeTab extends StatelessWidget {
   const AdminHomeTab({super.key, required this.onNavigate});
@@ -88,7 +89,7 @@ class AdminHomeTab extends StatelessWidget {
                     'Approved',
                     app.countStatus(AccountStatus.approved),
                     Icons.verified_outlined,
-                    const Color(0xFF12A594),
+                    const Color(0xFF235347),
                   ),
                   const SizedBox(width: 12),
                   _stat(
@@ -161,7 +162,7 @@ class AdminHomeTab extends StatelessWidget {
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   children: [
-                    _roleCard(app, UserRole.household, const Color(0xFF1B7D4F)),
+                    _roleCard(app, UserRole.household, const Color(0xFF235347)),
                     _roleCard(app, UserRole.collector, const Color(0xFF2563EB)),
                     _roleCard(app, UserRole.junkShop, const Color(0xFF455A64)),
                   ],
@@ -427,15 +428,8 @@ class AdminHomeTab extends StatelessWidget {
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: ListTile(
-        leading: Container(
-          width: 46,
-          height: 46,
-          decoration: BoxDecoration(
-            color: AdminColors.mint,
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Icon(roleIcon(u.role), color: AdminColors.deep),
-        ),
+        // Profile photo (role icon when the user has none).
+        leading: UserAvatar(user: u, radius: 23),
         title: Text(
           u.fullName,
           style: const TextStyle(fontWeight: FontWeight.bold),
@@ -515,7 +509,7 @@ class _ApproveAllReadyCardState extends State<ApproveAllReadyCard> {
     return Card(
       margin: EdgeInsets.zero,
       child: ListTile(
-        leading: const Icon(Icons.bolt_rounded, color: Color(0xFF12A594)),
+        leading: const Icon(Icons.bolt_rounded, color: Color(0xFF235347)),
         title: Text('$count account(s) ready to approve'),
         subtitle: const Text('Every automatic check passed'),
         trailing: FilledButton(

@@ -16,43 +16,60 @@ class SessionLoader {
   static Future<List<String>> loadAll(AppProvider app, PostStore store) async {
     final user = app.currentUser;
     if (user == null) return const [];
-    final errors = <String>[];
 
-    try {
-      await store.loadForCurrentUser();
-    } catch (error) {
-      errors.add('Could not load posts: $error');
+    // The loads below do not depend on each other, so they run at the same
+    // time. Firebase's servers are far from the Philippines; waiting for
+    // each one in turn made the app feel slow.
+    Future<String?> posts() async {
+      try {
+        await store.loadForCurrentUser();
+        return null;
+      } catch (error) {
+        return 'Could not load posts: $error';
+      }
     }
 
-    final settingsError = await app.loadSystemSettings();
-    if (settingsError != null) errors.add(settingsError);
+    Future<String?> feedback() async {
+      final error = await app.loadFeedbackFromFirebase();
+      app.startFeedbackSync();
+      return error;
+    }
 
-    if (user.role == UserRole.admin) {
+    Future<List<String?>> adminData() async {
       var usersError = await app.loadUsersFromFirebase();
       // Right after the app opens, the first read can fail or come back
       // empty while the connection is still starting. Try again before
       // showing an empty user list.
-      for (var attempt = 1;
-          attempt <= 3 && (usersError != null || app.users.isEmpty);
-          attempt++) {
+      for (
+        var attempt = 1;
+        attempt <= 3 && (usersError != null || app.users.isEmpty);
+        attempt++
+      ) {
         await Future<void>.delayed(Duration(seconds: attempt * 2));
         usersError = await app.loadUsersFromFirebase();
       }
-      if (usersError != null) errors.add(usersError);
-      final logsError = await app.loadActivityLogs();
-      if (logsError != null) errors.add(logsError);
       app.startAdminUserSync();
-    } else {
-      // Households pick collectors from this list; collectors and junk shops
-      // use it to show names and ratings.
-      final directoryError = await app.loadProviderDirectoryFromFirebase();
-      if (directoryError != null) errors.add(directoryError);
+      return [usersError];
     }
 
-    final feedbackError = await app.loadFeedbackFromFirebase();
-    if (feedbackError != null) errors.add(feedbackError);
-    app.startFeedbackSync();
+    final results = await Future.wait<Object?>([
+      posts(),
+      app.loadSystemSettings(),
+      feedback(),
+      if (user.role == UserRole.admin) ...[
+        adminData(),
+        app.loadActivityLogs(),
+      ] else
+        // Households pick collectors from this list; collectors and junk
+        // shops use it to show names and ratings.
+        app.loadProviderDirectoryFromFirebase(),
+    ]);
 
+    final errors = <String>[];
+    for (final result in results) {
+      if (result is String) errors.add(result);
+      if (result is List) errors.addAll(result.whereType<String>());
+    }
     return errors;
   }
 

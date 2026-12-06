@@ -260,9 +260,7 @@ class AppProvider extends ChangeNotifier {
       final loaded = await FirebaseService.loadPublicProfiles();
       users
         ..clear()
-        ..addAll(
-          loaded.where((u) => u.firebaseUid != me?.firebaseUid),
-        );
+        ..addAll(loaded.where((u) => u.firebaseUid != me?.firebaseUid));
       notifyListeners();
       return null;
     } catch (error) {
@@ -661,8 +659,7 @@ class AppProvider extends ChangeNotifier {
         ),
       VerificationCheck(
         'Full name looks complete',
-        nameParts.length >= 2 &&
-            !RegExp(r'\d').hasMatch(user.fullName),
+        nameParts.length >= 2 && !RegExp(r'\d').hasMatch(user.fullName),
         'First and last name, letters only.',
       ),
       VerificationCheck(
@@ -843,8 +840,10 @@ class AppProvider extends ChangeNotifier {
     final user = currentUser;
     if (user == null) return 'No signed-in user.';
     if (fullName.trim().length < 2) return 'Enter your full name.';
-    if (phone.trim().isEmpty) return 'Enter a phone number.';
-    if (address.trim().isEmpty) return 'Enter an address.';
+    // The admin account does not need a phone number or address.
+    final isAdmin = user.role == UserRole.admin;
+    if (!isAdmin && phone.trim().isEmpty) return 'Enter a phone number.';
+    if (!isAdmin && address.trim().isEmpty) return 'Enter an address.';
     final uid = user.firebaseUid;
     if (uid == null) return 'Your Firebase account is not available.';
     return _saveProfile(

@@ -96,7 +96,10 @@ class NotificationsPage extends StatelessWidget {
                       final Widget page;
                       if (post == null) {
                         page = const CommunicationPage();
-                      } else if (post.status == PostStatus.accepted) {
+                      } else if (post.status == PostStatus.accepted ||
+                          (post.status.isClosed &&
+                              post.acceptedProviderUid != null)) {
+                        // Finished pickups open the saved chat history.
                         page = PostChatPage(post: post);
                       } else if (post.status == PostStatus.posted &&
                           post.householdUsername == username) {

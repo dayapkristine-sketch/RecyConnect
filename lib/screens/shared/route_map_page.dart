@@ -421,9 +421,7 @@ class _RouteMapPageState extends State<RouteMapPage> {
               top: 12,
               left: 12,
               right: 12,
-              child: MapErrorBanner(
-                onRetry: _retryMap,
-              ),
+              child: MapErrorBanner(onRetry: _retryMap),
             ),
           Positioned(
             right: 16,

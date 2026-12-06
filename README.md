@@ -4,7 +4,7 @@
 
 Built with **Flutter** and **Firebase**. It runs on Android (APK), iOS and the web.
 
-> Current version: **1.2.2** (build label `Build 1.2.2 • Dec 5, 2026`, shown on the login screen)
+> Current version: **1.2.5** (build label `Build 1.2.5`, shown on the login screen and in the Menu)
 
 ---
 
@@ -24,7 +24,7 @@ Built with **Flutter** and **Firebase**. It runs on Android (APK), iOS and the w
 12. [Building and deploying](#building-and-deploying)
 13. [Free (Spark) vs Blaze plan](#free-spark-vs-blaze-plan)
 14. [Troubleshooting](#troubleshooting)
-15. [What's new in 1.2.2](#whats-new-in-122)
+15. [What's new in 1.2.5](#whats-new-in-125)
 
 ---
 
@@ -157,8 +157,8 @@ Approved accounts get a **blue verified check** next to their username.
 
 ## UI and UX
 
-- **Dark green theme** (`#1B7D4F`, header gradient `#0F5132` → `#066839` → `#1B7D4F`) with white cards on a light gray background, plus **dark mode**.
-- **Login screen** with a clean white card, dark green buttons and a clear "Forgot password?" link.
+- **Dark Forest Greens theme** (`#051F20`, `#0B2B26`, `#163832`, `#235347`, `#8EB69B`, `#DAF1DE`; header gradient `#163832` → `#235347` → `#2F6B59`) with white cards on a light gray background, plus **dark mode**.
+- **Login screen** over the leafy background image, with the build version shown at the bottom.
 - **Facebook-style Menu tab:** a profile card at the top ("See your profile"), shortcut tiles, and then:
   - Edit profile
   - Reviews & Reports
@@ -283,7 +283,7 @@ lib/
 │   ├── shared/                Menu, profiles, offers, chats, maps, settings
 │   └── admin/                 Admin home, approvals, users, reports, security
 ├── widgets/                   Maps, ratings, profile badges, banners, headers
-├── theme/app_theme.dart       Dark green light and dark themes
+├── theme/app_theme.dart       Dark Forest Greens light and dark themes
 └── utils/                     Barangays, location helpers, build label
 firestore.rules                Server-side security rules
 functions/src/index.ts         Cloud Functions (Blaze plan)
@@ -363,13 +363,43 @@ Update `kAppBuildLabel` in `lib/utils/app_info.dart` before each release, so tes
 
 ---
 
+## What's new in 1.2.5
+
+- New Dark Forest Greens color palette across the app
+- Suki list fills itself from finished pickups for households, collectors and junk shops
+- Updated diagrams (DFD, flowchart, ERD, class, use case, sequence) for the v1.2.5 design
+
+## What's new in 1.2.4
+
+- Saved chat messages load again, also after the pickup
+- Profile circle in conversations (View profile / Send a message)
+- Profile photo crop with confirmation; admin profile saves without phone or address
+- Registration documents upload together so the admin can review them
+- Households cancelling an open post notify every collector and junk shop that sent an offer; posts you offered on stay visible as "No longer available"
+
+## What's new in 1.2.3
+
+- Fixed the red map error on web ("A TileProvider that does not override supportsCancelLoading…") for households, collectors and junk shops
+- Original login screen is restored
+- The build label shows the version only (`Build 1.2.3`)
+- Edit profile shows the right address label for each role (Shop, Home or Office address)
+- Profile photo saves in a few seconds: the app no longer waits 40 seconds for Firebase Storage on the Spark plan, and photos are resized to 512 px first
+- "Pending Offers" for collectors and junk shops counts only offers still waiting for the household
+- Chat history stays after a pickup is collected, sold or cancelled (read-only)
+- Ratings, user reports and security reports save correctly once the latest `firestore.rules` is published
+- Saved chat messages load again (also after the pickup), with the profile circle on each conversation (tap: View profile / Send a message)
+- Suki list fills automatically from finished pickups, for households, collectors and junk shops
+- Profile photo: move and zoom, then confirm; admin profile saves without phone/address; registration documents upload in parallel
+- Admin lists show users' profile photos
+- Cancelled open posts notify every collector and junk shop that sent an offer; posts you offered on stay visible as "No longer available"
+- Tab labels and header buttons (Reviews & Reports, Notifications) are white and readable
+- Faster startup: posts, settings, reviews and users load at the same time
+
 ## What's new in 1.2.2
 
 - Fixed maps showing a red or grey screen: `flutter_map` pinned to 8.3.2 and a simple OpenStreetMap credit label
 - Fixed the blank Menu tab: shortcut tiles no longer use a nested grid, and a "Loading your profile" screen with Reload and Log out replaces the empty page
 - Release builds now show a readable error message instead of a blank screen
-- New dark green colors across the app
-- Redesigned login screen
 
 ## What's new in 1.2.0
 

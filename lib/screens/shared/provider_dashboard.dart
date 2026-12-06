@@ -1018,8 +1018,7 @@ class _MapTabState extends State<_MapTab> {
       children: [
         const ScreenHeader(
           title: 'My Pickups Map',
-          subtitle:
-              'Shows houses of accepted pickups only. Open requests show the barangay, not a pin.',
+          subtitle: 'Shows houses of accepted pickups only. Open requests show the barangay, not a pin.',
         ),
         Expanded(
           child: Stack(

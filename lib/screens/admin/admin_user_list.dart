@@ -8,6 +8,7 @@ import '../../providers/app_provider.dart';
 import 'admin_user_detail_page.dart';
 import 'admin_home_tab.dart' show ApproveAllReadyCard;
 import 'admin_widgets.dart';
+import '../../widgets/profile_widgets.dart';
 
 class AdminUserList extends StatefulWidget {
   const AdminUserList({
@@ -172,10 +173,8 @@ class _AdminUserListState extends State<AdminUserList> {
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: AdminColors.mint,
-          child: Icon(roleIcon(u.role), color: AdminColors.deep),
-        ),
+        // Profile photo (role icon when the user has none).
+        leading: UserAvatar(user: u, radius: 22),
         title: Text(
           u.fullName,
           style: const TextStyle(fontWeight: FontWeight.bold),
