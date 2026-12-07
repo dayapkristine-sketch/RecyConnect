@@ -37,7 +37,7 @@ dependencies:
   provider: ^6.1.2
   shared_preferences: ^2.3.2
   file_picker: 10.3.10
-  flutter_map: 8.3.2
+  flutter_map: 8.4.0
   flutter_map_cache: ^2.1.2
   http_cache_file_store: ^2.0.0
   latlong2: ^0.10.1
