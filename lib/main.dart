@@ -20,6 +20,7 @@ import 'screens/dashboards/household_dashboard.dart';
 import 'screens/dashboards/role_dashboard.dart';
 import 'theme/app_theme.dart';
 import 'widgets/osm_map.dart';
+import 'services/app_check_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,21 +28,26 @@ void main() {
   // fails to build. Show a readable message instead so problems on phones
   // can be reported.
   if (kReleaseMode) {
-    ErrorWidget.builder = (details) => Material(
-      color: Colors.transparent,
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            'Something went wrong on this screen.\n'
-            'Pull down to refresh, or take a screenshot and report it.\n\n'
-            '${details.exceptionAsString()}',
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.redAccent, fontSize: 13),
+    // Technical details go to the developer log only, never on screen
+    // (PIT security item 15).
+    ErrorWidget.builder = (details) {
+      debugPrint('Screen error: ${details.exceptionAsString()}');
+      return const Material(
+        color: Colors.transparent,
+        child: Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'Something went wrong on this screen.\n'
+              'Go back or pull down to refresh. If it keeps happening, '
+              'use "Report a problem" in the Menu.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.redAccent, fontSize: 13),
+            ),
           ),
         ),
-      ),
-    );
+      );
+    };
   }
   runApp(const StartupApp());
 }
@@ -68,6 +74,8 @@ class _StartupAppState extends State<StartupApp> {
       await Firebase.initializeApp(
         options: DefaultFirebaseOptions.currentPlatform,
       );
+      // Proves to Firebase that requests come from the real app (item 13).
+      await AppCheckService.activate();
       if (kIsWeb) {
         await FirebaseAuth.instance.setPersistence(Persistence.LOCAL);
       }
@@ -82,7 +90,8 @@ class _StartupAppState extends State<StartupApp> {
       await appProvider.loadTheme();
       if (mounted) setState(() => _appProvider = appProvider);
     } catch (error) {
-      if (mounted) setState(() => _startupError = error.toString());
+      debugPrint('Startup failed: $error');
+      if (mounted) setState(() => _startupError = 'startup-failed');
     }
   }
 

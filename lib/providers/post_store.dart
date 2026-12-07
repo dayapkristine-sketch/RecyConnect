@@ -10,6 +10,7 @@ import '../services/firebase_service.dart';
 import '../services/media_service.dart';
 import '../utils/barangays.dart';
 import '../utils/location_helper.dart';
+import '../utils/friendly_error.dart';
 
 /// Firestore-backed store for posts, offers, notifications, messages, and
 /// Suki contacts. Lists are UI caches; Firestore is the durable source of
@@ -54,7 +55,7 @@ class PostStore extends ChangeNotifier {
 
   void _reportSyncError(String where, Object error) {
     debugPrint('$where failed: $error');
-    _syncError = '$where: $error';
+    _syncError = '$where: ${friendlyError(error)}';
     notifyListeners();
     _scheduleReconnect();
   }
@@ -292,7 +293,7 @@ class PostStore extends ChangeNotifier {
     } catch (error) {
       _posts.remove(post);
       notifyListeners();
-      return 'Could not save your post. Please try again. $error';
+      return 'Could not save your post. Please try again. ${friendlyError(error)}';
     }
 
     try {
@@ -360,7 +361,7 @@ class PostStore extends ChangeNotifier {
       notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not secure existing posts. Please try again. $error';
+      return 'Could not secure existing posts. Please try again. ${friendlyError(error)}';
     }
   }
 
@@ -674,7 +675,7 @@ class PostStore extends ChangeNotifier {
     } catch (error) {
       post.offers.remove(offer);
       notifyListeners();
-      return 'Could not save your offer. Please try again. $error';
+      return 'Could not save your offer. Please try again. ${friendlyError(error)}';
     }
     // FIX: every offer gets its own notification document. The old fixed id
     // made a second collector's offer overwrite the first one's notification,
@@ -1354,7 +1355,7 @@ class PostStore extends ChangeNotifier {
       return null;
     } catch (error) {
       debugPrint('Loading messages for $postId failed: $error');
-      return 'Could not load the messages: $error';
+      return 'Could not load the messages: ${friendlyError(error)}';
     }
   }
 
@@ -1809,8 +1810,10 @@ class PostStore extends ChangeNotifier {
         ..privateDetailsError = null;
       notifyListeners();
     } catch (error) {
+      debugPrint('Private pickup details failed: $error');
       post.privateDetailsError =
-          'Could not load private pickup details. Please try again. $error';
+          'Could not load private pickup details. Please try again. '
+          '${friendlyError(error)}';
       notifyListeners();
     } finally {
       _privateDetailLoads.remove(post.id);

@@ -6,6 +6,7 @@ import '../../models/user_model.dart';
 import '../../providers/app_provider.dart';
 import '../../widgets/app_background.dart';
 import '../shared/privacy_security_page.dart';
+import '../../utils/password_policy.dart';
 
 class RegisterPage extends StatefulWidget {
   const RegisterPage({super.key});
@@ -392,15 +393,7 @@ class _RegisterPageState extends State<RegisterPage> {
                                       : Icons.visibility,
                                 ),
                               ),
-                              validator: (v) {
-                                if (v == null ||
-                                    v.length < 8 ||
-                                    !v.contains(RegExp(r'[A-Z]')) ||
-                                    !v.contains(RegExp(r'[0-9]'))) {
-                                  return 'Use 8+ characters, one capital letter and one number';
-                                }
-                                return null;
-                              },
+                              validator: validatePassword,
                             ),
                             const SizedBox(height: 14),
                             _input(

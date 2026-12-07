@@ -15,6 +15,8 @@ import '../models/recyclable_post.dart';
 import '../models/user_model.dart';
 import '../services/firebase_service.dart';
 import '../utils/barangays.dart';
+import '../utils/friendly_error.dart';
+import '../utils/password_policy.dart';
 
 class AppProvider extends ChangeNotifier {
   bool isDarkMode = true;
@@ -86,6 +88,29 @@ class AppProvider extends ChangeNotifier {
     );
   }
 
+  /// Records a successful sign-in (PIT item 11). Call it once the sign-in
+  /// is complete, while the user is still signed in.
+  void recordSignIn() {
+    final u = currentUser;
+    if (u == null) return;
+    _log(LogType.login, '${u.fullName} (@${u.username}) signed in');
+  }
+
+  /// Records a sign-out. It must run BEFORE `FirebaseService.signOut()`:
+  /// the log needs the signed-in user, so a log written afterwards is lost.
+  Future<void> recordSignOut() async {
+    final u = currentUser;
+    if (u == null) return;
+    try {
+      await FirebaseService.saveActivityLog(
+        type: LogType.login,
+        message: '${u.fullName} (@${u.username}) logged out',
+      );
+    } catch (error) {
+      debugPrint('Sign-out log failed: $error');
+    }
+  }
+
   Future<String?> loadActivityLogs() async {
     try {
       logs
@@ -94,7 +119,7 @@ class AppProvider extends ChangeNotifier {
       notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not load activity logs from Firebase: $error';
+      return 'Could not load activity logs from Firebase: ${friendlyError(error)}';
     }
   }
 
@@ -136,10 +161,8 @@ class AppProvider extends ChangeNotifier {
     if (users.any((u) => u.email.toLowerCase() == cleanEmail)) {
       return 'That email address is already registered.';
     }
-    if (password.length < 8 ||
-        !password.contains(RegExp(r'[A-Z]')) ||
-        !password.contains(RegExp(r'[0-9]'))) {
-      return 'Password must be 8+ characters with a capital letter and number.';
+    if (validatePassword(password) != null) {
+      return '$kPasswordRuleText.';
     }
     if (idDocument == null) {
       return 'Please attach a valid ID.';
@@ -183,7 +206,11 @@ class AppProvider extends ChangeNotifier {
       await FirebaseService.sendPasswordReset(email);
       return null;
     } on FirebaseAuthException catch (error) {
-      return error.message ?? 'Could not send the password reset email.';
+      // Same answer whether or not the address is registered, so the form
+      // cannot be used to find out who has an account.
+      if (error.code == 'user-not-found') return null;
+      debugPrint('Password reset failed: ${error.code}');
+      return friendlyError(error);
     }
   }
 
@@ -220,10 +247,11 @@ class AppProvider extends ChangeNotifier {
       return null;
     } on FirebaseAuthException catch (error) {
       users.remove(user);
-      return error.message ?? 'Could not create the Firebase account.';
+      debugPrint('Registration failed: ${error.code}');
+      return friendlyError(error);
     } catch (error) {
       users.remove(user);
-      return 'Could not save your account to Firebase: $error';
+      return 'Could not save your account to Firebase: ${friendlyError(error)}';
     }
   }
 
@@ -246,7 +274,7 @@ class AppProvider extends ChangeNotifier {
       }
       return null;
     } catch (error) {
-      return 'Could not load users from Firebase: $error';
+      return 'Could not load users from Firebase: ${friendlyError(error)}';
     }
   }
 
@@ -264,7 +292,7 @@ class AppProvider extends ChangeNotifier {
       notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not load the collector and junk shop directory: $error';
+      return 'Could not load the collector and junk shop directory: ${friendlyError(error)}';
     }
   }
 
@@ -293,7 +321,7 @@ class AppProvider extends ChangeNotifier {
           );
       return null;
     } catch (error) {
-      return 'Could not load system settings from Firebase: $error';
+      return 'Could not load system settings from Firebase: ${friendlyError(error)}';
     }
   }
 
@@ -333,7 +361,7 @@ class AppProvider extends ChangeNotifier {
       notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not load ratings and reports from Firebase: $error';
+      return 'Could not load ratings and reports from Firebase: ${friendlyError(error)}';
     }
   }
 
@@ -441,15 +469,15 @@ class AppProvider extends ChangeNotifier {
         'wrong-password' ||
         'user-not-found' => 'Incorrect email/username or password.',
         'invalid-email' =>
-          error.message ??
-              'Please log in using your registration email address.',
+          'Please log in using your registration email address.',
+        'profile-missing' => 'Your account profile is not ready. Please contact the administrator.',
         'network-request-failed' => 'Please check your internet connection.',
         'user-disabled' => 'This account has been disabled.',
         'too-many-requests' => 'Too many attempts. Try again later.',
-        _ => error.message ?? 'Unable to sign in.',
+        _ => 'Unable to sign in. Please try again.',
       };
     } catch (error) {
-      return 'Unable to connect to Firebase: $error';
+      return 'Unable to connect to Firebase: ${friendlyError(error)}';
     }
   }
 
@@ -486,10 +514,10 @@ class AppProvider extends ChangeNotifier {
       currentUser = user;
       notifyListeners();
       return null;
-    } on FirebaseAuthException catch (error) {
-      return error.message ?? 'Unable to restore your session.';
+    } on FirebaseAuthException catch (_) {
+      return 'Unable to restore your session. Please log in again.';
     } catch (error) {
-      return 'Unable to restore your session: $error';
+      return 'Unable to restore your session: ${friendlyError(error)}';
     }
   }
 
@@ -501,7 +529,7 @@ class AppProvider extends ChangeNotifier {
       return switch (error.code) {
         'too-many-requests' => 'Too many requests. Please try again later.',
         'network-request-failed' => 'Please check your internet connection.',
-        _ => error.message ?? 'Could not send the verification email.',
+        _ => 'Could not send the verification email.',
       };
     }
   }
@@ -797,7 +825,7 @@ class AppProvider extends ChangeNotifier {
       notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not save system settings: $error';
+      return 'Could not save system settings: ${friendlyError(error)}';
     }
   }
 
@@ -895,7 +923,7 @@ class AppProvider extends ChangeNotifier {
       notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not save your profile to Firebase: $error';
+      return 'Could not save your profile to Firebase: ${friendlyError(error)}';
     }
   }
 
@@ -979,7 +1007,7 @@ class AppProvider extends ChangeNotifier {
       notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not save your rating to Firebase: $error';
+      return 'Could not save your rating to Firebase: ${friendlyError(error)}';
     }
   }
 
@@ -994,7 +1022,7 @@ class AppProvider extends ChangeNotifier {
       notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not delete the rating from Firebase: $error';
+      return 'Could not delete the rating from Firebase: ${friendlyError(error)}';
     }
   }
 
@@ -1038,7 +1066,7 @@ class AppProvider extends ChangeNotifier {
     } on DuplicateReportException {
       return 'You already have an open report for this user.';
     } catch (error) {
-      return 'Could not send your report to Firebase: $error';
+      return 'Could not send your report to Firebase: ${friendlyError(error)}';
     }
   }
 
@@ -1082,7 +1110,7 @@ class AppProvider extends ChangeNotifier {
       notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not update the report in Firebase: $error';
+      return 'Could not update the report in Firebase: ${friendlyError(error)}';
     }
   }
 
@@ -1096,8 +1124,6 @@ class AppProvider extends ChangeNotifier {
     loginInProgress = false;
     _systemSettingsSubscription?.cancel();
     _systemSettingsSubscription = null;
-    final u = currentUser;
-    if (u != null) _log(LogType.login, '${u.fullName} logged out');
     currentUser = null;
     _publicProfilesBackfilled = false;
     users.clear();

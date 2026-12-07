@@ -189,7 +189,11 @@ class AdminUserDetailPage extends StatelessWidget {
                 context,
                 title: 'Delete account?',
                 message:
-                    'This permanently removes ${user.fullName} and their documents.',
+                    'This permanently removes ${user.fullName}, their '
+                    'documents, offers and open posts, and the account can no '
+                    'longer be used. Finished pickups stay in the other '
+                    'person\'s history. To also remove the login e-mail, '
+                    'delete it in Firebase Console > Authentication.',
                 confirmLabel: 'Delete',
                 danger: true,
               );

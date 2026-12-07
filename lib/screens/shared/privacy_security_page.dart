@@ -5,6 +5,7 @@ import '../../providers/app_provider.dart';
 import '../../services/security_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/header_background.dart';
+import '../../utils/password_policy.dart';
 
 /// Privacy notice shown at registration and on the Privacy & Security page
 /// (PIT security item 19).
@@ -312,10 +313,7 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
               decoration: deco('Confirm new password'),
             ),
             const SizedBox(height: 8),
-            const Text(
-              'At least 8 characters with letters and numbers.',
-              style: TextStyle(fontSize: 12),
-            ),
+            const Text(kPasswordRuleText, style: TextStyle(fontSize: 12)),
             if (_error != null) ...[
               const SizedBox(height: 8),
               Text(_error!, style: const TextStyle(color: Colors.red)),

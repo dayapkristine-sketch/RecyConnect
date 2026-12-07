@@ -172,6 +172,12 @@ service cloud.firestore {
       allow read: if isApprovedMember() || isAdmin();
     }
 
+    // The admin removes a deleted account's offers with a collection-group
+    // query (PIT item 20).
+    match /{path=**}/offers/{offerId} {
+      allow read: if isAdmin();
+    }
+
     // Public part of every account: username, photo, role, verified check,
     // member since, and (collectors/junk shops) a drop-off pin. The owner
     // can write it, but cannot mark it verified unless the admin approved
@@ -210,13 +216,23 @@ service cloud.firestore {
         request.resource.data.ownerUid == request.auth.uid &&
         request.resource.data.data is string &&
         request.resource.data.data.size() < 1000000 &&
-        request.resource.data.private is bool;
+        request.resource.data.private is bool &&
+        request.resource.data.contentType in [
+          'image/jpeg', 'image/png', 'image/gif', 'image/webp',
+          'application/pdf', 'application/msword',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        ];
       allow update: if signedIn() &&
         resource.data.ownerUid == request.auth.uid &&
         request.resource.data.ownerUid == request.auth.uid &&
         request.resource.data.data is string &&
         request.resource.data.data.size() < 1000000 &&
-        request.resource.data.private is bool;
+        request.resource.data.private is bool &&
+        request.resource.data.contentType in [
+          'image/jpeg', 'image/png', 'image/gif', 'image/webp',
+          'application/pdf', 'application/msword',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        ];
       allow read: if isAdmin() ||
         (signedIn() && resource.data.ownerUid == request.auth.uid) ||
         (isApprovedMember() && resource.data.private == false);
@@ -384,7 +400,8 @@ service cloud.firestore {
            (request.resource.data.status == 'declined' &&
             getAfter(/databases/$(database)/documents/posts/$(postId)).data.status in ['posted', 'accepted'])
          ));
-      allow delete: if false;
+      // Only the admin may remove offers (when deleting an account).
+      allow delete: if isAdmin();
     }
 
     match /collections/{postId} {
@@ -452,8 +469,9 @@ service cloud.firestore {
     }
 
     match /directConversations/{conversationId} {
-      allow read: if isApprovedMember() &&
-        request.auth.uid in resource.data.memberUids;
+      allow read: if isAdmin() ||
+        (isApprovedMember() &&
+         request.auth.uid in resource.data.memberUids);
       allow create, update: if isApprovedMember() &&
         request.auth.uid in request.resource.data.memberUids &&
         request.resource.data.memberUids is list &&
@@ -464,7 +482,8 @@ service cloud.firestore {
     }
 
     match /notifications/{notificationId} {
-      allow read: if isApprovedMember() && resource.data.toUid == request.auth.uid;
+      allow read: if isAdmin() ||
+        (isApprovedMember() && resource.data.toUid == request.auth.uid);
       allow update: if isApprovedMember() &&
         (
           (resource.data.toUid == request.auth.uid &&
@@ -495,7 +514,9 @@ service cloud.firestore {
     }
 
     match /favorites/{favoriteId} {
-      allow read, create, update, delete: if isApprovedMember() &&
+      allow read: if isApprovedMember() &&
+        (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if isApprovedMember() &&
         (resource.data.ownerUid == request.auth.uid ||
          request.resource.data.ownerUid == request.auth.uid || isAdmin());
     }
@@ -547,7 +568,18 @@ service cloud.firestore {
     match /activityLogs/{logId} {
       allow read: if isAdmin();
       allow create: if isApprovedMember() &&
-        request.resource.data.actorUid == request.auth.uid;
+        request.resource.data.keys().hasOnly([
+          'actorUid', 'type', 'message', 'createdAt'
+        ]) &&
+        request.resource.data.actorUid == request.auth.uid &&
+        request.resource.data.type in [
+          'registration', 'approval', 'rejection', 'suspension',
+          'reactivation', 'roleChange', 'deletion', 'login', 'failedLogin',
+          'settings', 'rating', 'report', 'reportReview'
+        ] &&
+        request.resource.data.message is string &&
+        request.resource.data.message.size() <= 500 &&
+        request.resource.data.createdAt == request.time;
       allow update, delete: if false;
     }
 
@@ -557,7 +589,9 @@ service cloud.firestore {
       allow create, update: if isAdmin() &&
         collection in ['users', 'usernames', 'posts', 'collections',
                        'reports', 'securityReports', 'appConfig',
-                       'publicProfiles'];
+                       'publicProfiles', 'directConversations',
+                       'conversations', 'notifications', 'favorites',
+                       'media'];
     }
 
     // Security incident reports (PIT item 18).

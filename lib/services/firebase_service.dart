@@ -330,7 +330,8 @@ class FirebaseService {
     await db.collection('activityLogs').add({
       'actorUid': actorUid,
       'type': type.name,
-      'message': message,
+      // The rules accept at most 500 characters.
+      'message': message.length > 500 ? message.substring(0, 500) : message,
       'createdAt': FieldValue.serverTimestamp(),
     });
   }
@@ -812,34 +813,115 @@ class FirebaseService {
   /// FIX: deletes the profile AND everything that points at it (reports by
   /// or about the user, ratings given or received, the username entry), so
   /// a deleted account no longer shows up in the admin reports list.
+  /// Removes an account and the data that belongs to it (PIT item 20).
+  ///
+  /// Removed: profile, public profile, username, ratings given and received,
+  /// reports, uploaded photos and ID documents, push tokens, notifications,
+  /// favourites, offers made, the contact details and address of every post,
+  /// and open or cancelled posts with the offers on them.
+  ///
+  /// Kept on purpose: finished pickups and chat messages, because the other
+  /// person still needs their own history. Without a profile document every
+  /// rule refuses the account, so it can no longer use the app. The login
+  /// record in Firebase Authentication can only be removed in the Firebase
+  /// Console (the admin dialog says so).
   static Future<void> deleteUserProfile(String uid) async {
     final userRef = db.collection('users').doc(uid);
-    final snaps = await Future.wait([
-      db.collection('reports').where('reporterUid', isEqualTo: uid).get(),
-      db.collection('reports').where('reportedUid', isEqualTo: uid).get(),
-      userRef.collection('ratings').get(),
-      db.collectionGroup('ratings').get(),
-    ]);
     final refs = <String, DocumentReference<Map<String, dynamic>>>{};
-    for (final snapshot in snaps.take(3)) {
-      for (final doc in snapshot.docs) {
-        refs[doc.reference.path] = doc.reference;
+
+    void add(DocumentReference<Map<String, dynamic>> ref) =>
+        refs[ref.path] = ref;
+    void addAll(QuerySnapshot<Map<String, dynamic>> snap) {
+      for (final doc in snap.docs) {
+        add(doc.reference);
       }
     }
-    for (final doc in snaps[3].docs) {
-      if (doc.data()['fromUid'] == uid) {
-        refs[doc.reference.path] = doc.reference;
+
+    // One failed lookup must not stop the account from being removed.
+    Future<void> collect(String what, Future<void> Function() job) async {
+      try {
+        await job();
+      } catch (error) {
+        debugPrint('Delete account: could not collect $what: $error');
       }
     }
+
+    await Future.wait([
+      collect('reports', () async {
+        addAll(
+          await db
+              .collection('reports')
+              .where('reporterUid', isEqualTo: uid)
+              .get(),
+        );
+        addAll(
+          await db
+              .collection('reports')
+              .where('reportedUid', isEqualTo: uid)
+              .get(),
+        );
+      }),
+      collect('ratings', () async {
+        addAll(await userRef.collection('ratings').get());
+        final all = await db.collectionGroup('ratings').get();
+        for (final doc in all.docs) {
+          if (doc.data()['fromUid'] == uid) add(doc.reference);
+        }
+      }),
+      collect('uploaded files', () async {
+        addAll(
+          await db.collection('media').where('ownerUid', isEqualTo: uid).get(),
+        );
+      }),
+      collect('push tokens', () async {
+        addAll(await userRef.collection('devices').get());
+      }),
+      collect('notifications', () async {
+        addAll(
+          await db
+              .collection('notifications')
+              .where('toUid', isEqualTo: uid)
+              .get(),
+        );
+      }),
+      collect('favourites', () async {
+        addAll(
+          await db
+              .collection('favorites')
+              .where('ownerUid', isEqualTo: uid)
+              .get(),
+        );
+      }),
+      collect('offers', () async {
+        final all = await db.collectionGroup('offers').get();
+        for (final doc in all.docs) {
+          if (doc.data()['offererId'] == uid) add(doc.reference);
+        }
+      }),
+      collect('posts', () async {
+        final posts = await db
+            .collection('posts')
+            .where('householdUid', isEqualTo: uid)
+            .get();
+        for (final post in posts.docs) {
+          // Address and phone are always removed.
+          addAll(await post.reference.collection('private').get());
+          final status = post.data()['status'];
+          if (status == 'posted' || status == 'cancelled') {
+            add(post.reference);
+            addAll(await post.reference.collection('offers').get());
+          }
+        }
+      }),
+    ]);
+
     final profile = await userRef.get();
     final username = profile.data()?['username'] as String?;
     if (username != null && username.isNotEmpty) {
-      final usernameRef = db.collection('usernames').doc(username);
-      refs[usernameRef.path] = usernameRef;
+      add(db.collection('usernames').doc(username));
     }
-    refs[userRef.path] = userRef;
-    final publicRef = db.collection('publicProfiles').doc(uid);
-    refs[publicRef.path] = publicRef;
+    add(db.collection('publicProfiles').doc(uid));
+    add(userRef); // last, so a half-finished delete can be repeated
 
     final all = refs.values.toList();
     for (var i = 0; i < all.length; i += 400) {

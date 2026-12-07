@@ -4,7 +4,7 @@
 
 Built with **Flutter** and **Firebase**. It runs on Android (APK), iOS and the web.
 
-> Current version: **1.2.5** (build label `Build 1.2.5`, shown on the login screen and in the Menu)
+> Current version: **1.2.6** (build label `Build 1.2.6`, shown on the login screen and in the Menu)
 
 ---
 
@@ -24,7 +24,8 @@ Built with **Flutter** and **Firebase**. It runs on Android (APK), iOS and the w
 12. [Building and deploying](#building-and-deploying)
 13. [Free (Spark) vs Blaze plan](#free-spark-vs-blaze-plan)
 14. [Troubleshooting](#troubleshooting)
-15. [What's new in 1.2.5](#whats-new-in-125)
+15. [What's new in 1.2.6](#whats-new-in-126)
+16. [What's new in 1.2.5](#whats-new-in-125)
 
 ---
 
@@ -149,8 +150,10 @@ Approved accounts get a **blue verified check** next to their username.
 | Private documents | IDs and permits are readable only by the owner and the admin |
 | Security incident reports | Users report problems; the admin resolves them with a note |
 | Failed sign-in monitoring | Shown to the admin in Security & backup |
-| Audit trail | Activity logs cannot be edited or overwritten, even by a restore |
-| Backup and restore | The admin downloads a JSON backup and can restore from it |
+| Audit trail | Sign-ins, sign-outs and important changes are logged; logs cannot be edited or overwritten, even by a restore |
+| App Check | The app proves to Firebase that requests come from the real app (turned on in the Firebase Console) |
+| Safe messages | Users see short messages only; technical details stay in the developer log |
+| Backup and restore | The admin downloads a JSON backup (including photos, documents and messages) and can restore from it |
 | Suspension | The admin can suspend accounts that are reported repeatedly |
 
 ---
@@ -362,6 +365,17 @@ Update `kAppBuildLabel` in `lib/utils/app_info.dart` before each release, so tes
 | "Locked" at login | Wait 15 minutes after 5 wrong passwords |
 
 ---
+
+## What's new in 1.2.6
+
+- Security update for the PIT checklist (see `SECURITY.md`)
+- Sign-in and sign-out are recorded in the activity log
+- Every error message is short and safe; the release error screen shows no technical text
+- One password rule for registration and change password
+- Backup now includes photos, documents, messages, notifications and favourites
+- Deleting an account also removes its documents, offers, notifications, favourites and post contact details
+- Stricter rules for activity-log entries and uploaded file types
+- App Check code added; Dependabot also checks `functions/`
 
 ## What's new in 1.2.5
 

@@ -107,6 +107,9 @@ class _LoginPageState extends State<LoginPage> {
         return;
       }
 
+      // Sign-in is complete (password + identity check): record it (item 11).
+      app.recordSignIn();
+
       // Loads posts, notifications, users (admin), ratings and reports and
       // starts the live listeners. Same loader as app start and refresh.
       final errors = await SessionLoader.loadAll(app, store);

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../models/user_model.dart';
 import '../providers/app_provider.dart';
 import '../providers/post_store.dart';
+import '../utils/friendly_error.dart';
 
 /// One place that loads everything a signed-in user needs. It is used by
 /// the login page, by session restore when the app opens, and by the
@@ -25,7 +26,8 @@ class SessionLoader {
         await store.loadForCurrentUser();
         return null;
       } catch (error) {
-        return 'Could not load posts: $error';
+        debugPrint('Load posts failed: $error');
+        return 'Could not load posts: ${friendlyError(error)}';
       }
     }
 

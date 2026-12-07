@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import 'header_background.dart';
+import '../utils/friendly_error.dart';
 
 /// Lets the user move and zoom a photo inside a circle, then asks for
 /// confirmation. Returns the cropped square photo (PNG bytes), or null when
@@ -111,9 +112,12 @@ class _PhotoCropPageState extends State<PhotoCropPage> {
       );
       if (ok == true && mounted) Navigator.pop(context, cropped);
     } catch (error) {
+      debugPrint('Crop failed: $error');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not crop the photo: $error')),
+          SnackBar(
+            content: Text('Could not crop the photo: ${friendlyError(error)}'),
+          ),
         );
       }
     } finally {

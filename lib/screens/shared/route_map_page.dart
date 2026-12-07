@@ -14,6 +14,7 @@ import '../../theme/app_theme.dart';
 import '../../utils/launch_helper.dart';
 import '../../widgets/header_background.dart';
 import '../../widgets/osm_map.dart';
+import '../../utils/friendly_error.dart';
 
 /// Route guide from the collector / junk shop to the household's house.
 ///
@@ -190,8 +191,11 @@ class _RouteMapPageState extends State<RouteMapPage> {
         ),
       );
     } catch (error) {
+      debugPrint('Map download failed: $error');
       messenger.showSnackBar(
-        SnackBar(content: Text('Could not download the map: $error')),
+        SnackBar(
+          content: Text('Could not download the map: ${friendlyError(error)}'),
+        ),
       );
     } finally {
       if (mounted) setState(() => _downloading = false);

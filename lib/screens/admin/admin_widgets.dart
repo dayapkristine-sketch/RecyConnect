@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/user_model.dart';
 import '../../services/media_service.dart';
+import '../../utils/friendly_error.dart';
 
 class AdminColors {
   static const deep = Color(0xFF163832);
@@ -268,8 +269,11 @@ class DocumentViewerPage extends StatelessWidget {
         await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
       }
     } catch (error) {
+      debugPrint('Open file failed: $error');
       messenger.showSnackBar(
-        SnackBar(content: Text('Could not open the file: $error')),
+        SnackBar(
+          content: Text('Could not open the file: ${friendlyError(error)}'),
+        ),
       );
     }
   }

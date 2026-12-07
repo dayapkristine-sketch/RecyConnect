@@ -5,6 +5,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../utils/friendly_error.dart';
+import '../utils/password_policy.dart';
+
 /// Security features required by the PIT checklist:
 /// * login lockout after repeated failed attempts (items 12, 13)
 /// * change password (item 5)
@@ -98,11 +101,8 @@ class SecurityService {
     if (user == null || email == null) {
       return 'Your session has expired. Please log in again.';
     }
-    if (newPassword.length < 8 ||
-        !RegExp(r'[A-Za-z]').hasMatch(newPassword) ||
-        !RegExp(r'[0-9]').hasMatch(newPassword)) {
-      return 'Use at least 8 characters with letters and numbers.';
-    }
+    final policy = validatePassword(newPassword);
+    if (policy != null) return '$policy.';
     if (newPassword == currentPassword) {
       return 'The new password must be different from the current one.';
     }
@@ -166,7 +166,7 @@ class SecurityService {
       return null;
     } catch (error) {
       debugPrint('Security report failed: $error');
-      return 'Could not send the report. Please try again. ($error)';
+      return 'Could not send the report. Please try again. ${friendlyError(error)}';
     }
   }
 
@@ -199,28 +199,48 @@ class SecurityService {
   // Backup and restore (admin only)
   // ---------------------------------------------------------------------------
 
+  /// Backup file format. Version 2 also covers public profiles, uploaded
+  /// photos and documents (`media`), chat messages, notifications and
+  /// favourites. Version 1 files can still be restored.
+  static const backupVersion = 2;
+
   static const _topCollections = [
     'users',
     'usernames',
+    'publicProfiles',
     'posts',
     'collections',
     'reports',
     'securityReports',
     'appConfig',
+    'directConversations',
+    'notifications',
+    'favorites',
+    'media',
     'activityLogs',
   ];
 
   /// Collections written back on restore. Activity logs are never rewritten
-  /// so the audit trail cannot be changed.
+  /// so the audit trail cannot be changed. `conversations` holds the chat
+  /// messages (`conversations/{id}/messages`). Push tokens are not backed up:
+  /// each phone registers a new one when the user signs in.
   static const _restorable = {
     'users',
     'usernames',
+    'publicProfiles',
     'posts',
     'collections',
     'reports',
     'securityReports',
     'appConfig',
+    'directConversations',
+    'notifications',
+    'favorites',
+    'media',
+    'conversations',
   };
+
+  static const _restorableSub = {'private', 'offers', 'ratings', 'messages'};
 
   static Object? _encode(Object? v) {
     if (v is Timestamp) return {'__ts': v.millisecondsSinceEpoch};
@@ -251,11 +271,14 @@ class SecurityService {
 
   /// Reads every collection into one JSON file. Returns the bytes and a
   /// short summary such as "users: 12, posts: 30".
+  ///
+  /// The file contains personal data (and ID documents), so the admin must
+  /// store it somewhere private.
   static Future<(Uint8List, String)> createBackup() async {
     final docs = <String, Object?>{};
     final counts = <String, int>{};
 
-    Future<void> addCollection(
+    Future<QuerySnapshot<Map<String, dynamic>>> addCollection(
       CollectionReference<Map<String, dynamic>> c,
     ) async {
       final snap = await c.get();
@@ -264,25 +287,34 @@ class SecurityService {
       }
       final name = c.path.split('/').last;
       counts[name] = (counts[name] ?? 0) + snap.docs.length;
+      return snap;
     }
 
+    final top = <String, QuerySnapshot<Map<String, dynamic>>>{};
     for (final name in _topCollections) {
-      await addCollection(_db.collection(name));
+      top[name] = await addCollection(_db.collection(name));
     }
-    // Sub-collections that hold important data.
-    final posts = await _db.collection('posts').get();
-    for (final p in posts.docs) {
+    // Sub-collections that hold important data. Chat messages live under
+    // `conversations/{postId or direct conversation id}/messages`.
+    for (final p in top['posts']!.docs) {
       await addCollection(p.reference.collection('private'));
       await addCollection(p.reference.collection('offers'));
+      await addCollection(
+        _db.collection('conversations').doc(p.id).collection('messages'),
+      );
     }
-    final users = await _db.collection('users').get();
-    for (final u in users.docs) {
+    for (final c in top['directConversations']!.docs) {
+      await addCollection(
+        _db.collection('conversations').doc(c.id).collection('messages'),
+      );
+    }
+    for (final u in top['users']!.docs) {
       await addCollection(u.reference.collection('ratings'));
     }
 
     final payload = {
       'app': 'RecyConnect',
-      'version': 1,
+      'version': backupVersion,
       'createdAt': DateTime.now().toIso8601String(),
       'counts': counts,
       'documents': docs,
@@ -300,13 +332,25 @@ class SecurityService {
   /// Writes the documents in a backup back to Firestore. Existing documents
   /// are merged, missing ones are recreated. Returns a summary.
   static Future<String> restoreBackup(Uint8List bytes) async {
-    final decoded = jsonDecode(utf8.decode(bytes));
-    if (decoded is! Map || decoded['app'] != 'RecyConnect') {
-      throw const FormatException('This is not a RecyConnect backup file.');
+    const notABackup = UserMessageException(
+      'This is not a RecyConnect backup file.',
+    );
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(bytes));
+    } catch (_) {
+      throw notABackup;
+    }
+    if (decoded is! Map || decoded['app'] != 'RecyConnect') throw notABackup;
+    final version = decoded['version'];
+    if (version is! int || version < 1 || version > backupVersion) {
+      throw const UserMessageException(
+        'This backup was made by a different version of the app.',
+      );
     }
     final documents = decoded['documents'];
     if (documents is! Map) {
-      throw const FormatException('The backup file is damaged.');
+      throw const UserMessageException('The backup file is damaged.');
     }
 
     var batch = _db.batch();
@@ -314,13 +358,18 @@ class SecurityService {
     var restored = 0;
     var skipped = 0;
     for (final entry in documents.entries) {
-      final path = entry.key as String;
+      final path = entry.key;
+      if (path is! String) {
+        skipped++;
+        continue;
+      }
       final segments = path.split('/');
       final topLevel = segments.first;
       final sub = segments.length >= 4 ? segments[2] : null;
       final allowed =
           _restorable.contains(topLevel) &&
-          (sub == null || const {'private', 'offers', 'ratings'}.contains(sub));
+          segments.length <= 4 &&
+          (sub == null || _restorableSub.contains(sub));
       if (!allowed || segments.length.isOdd || entry.value is! Map) {
         skipped++;
         continue;

@@ -11,6 +11,7 @@ import '../../widgets/header_background.dart';
 import '../../widgets/refresh_widgets.dart';
 import 'admin_user_detail_page.dart';
 import 'admin_widgets.dart';
+import '../../utils/friendly_error.dart';
 
 /// Admin security center:
 /// * security problem reports from users (PIT item 18)
@@ -277,10 +278,13 @@ class _BackupTabState extends State<_BackupTab> {
       setState(
         () => _status = saved == null && !kIsWeb
             ? 'Backup cancelled.'
-            : 'Backup saved: $name\n$summary',
+            : 'Backup saved: $name\n$summary\n'
+                  'Keep this file private: it contains personal data and '
+                  'ID documents.',
       );
     } catch (error) {
-      setState(() => _status = 'Backup failed: $error');
+      debugPrint('Backup failed: $error');
+      setState(() => _status = 'Backup failed: ${friendlyError(error)}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -328,7 +332,8 @@ class _BackupTabState extends State<_BackupTab> {
       app.recordSecurityEvent('restored data from a backup: $summary');
       setState(() => _status = summary);
     } catch (error) {
-      setState(() => _status = 'Restore failed: $error');
+      debugPrint('Restore failed: $error');
+      setState(() => _status = 'Restore failed: ${friendlyError(error)}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

@@ -28,6 +28,8 @@ class _LogoutLoadingPageState extends State<LogoutLoadingPage> {
     final minimumLoadingTime = Future<void>.delayed(const Duration(seconds: 2));
     try {
       final pushError = await PushNotificationService.stopForCurrentUser();
+      // The log needs the signed-in user, so it is written before sign-out.
+      if (mounted) await context.read<AppProvider>().recordSignOut();
       await FirebaseService.signOut();
       await minimumLoadingTime;
       if (!mounted) return;

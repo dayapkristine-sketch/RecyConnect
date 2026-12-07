@@ -1,0 +1,13 @@
+# Checks every week for new versions of the packages so known security
+# weaknesses get fixed (PIT security item 14).
+version: 2
+updates:
+  - package-ecosystem: "pub"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+  # The Cloud Functions have their own package.json.
+  - package-ecosystem: "npm"
+    directory: "/functions"
+    schedule:
+      interval: "weekly"

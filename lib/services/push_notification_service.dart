@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'firebase_service.dart';
+import '../utils/friendly_error.dart';
 
 class PushNotificationService {
   PushNotificationService._();
@@ -63,7 +64,8 @@ class PushNotificationService {
       );
       return null;
     } catch (error) {
-      return 'Could not enable push notifications: $error';
+      debugPrint('Push notifications failed: $error');
+      return 'Could not enable push notifications: ${friendlyError(error)}';
     }
   }
 
@@ -160,10 +162,8 @@ class PushNotificationService {
       await _deviceReference(uid, token).delete();
       return null;
     } catch (error) {
-      final message =
-          'Could not unregister this device for push notifications: $error';
-      debugPrint(message);
-      return message;
+      debugPrint('Could not unregister this device: $error');
+      return 'Could not unregister this device for push notifications.';
     }
   }
 }

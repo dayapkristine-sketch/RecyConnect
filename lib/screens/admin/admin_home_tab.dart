@@ -14,6 +14,7 @@ import 'admin_user_detail_page.dart';
 import 'admin_widgets.dart';
 import 'admin_security_page.dart';
 import '../../widgets/profile_widgets.dart';
+import '../../utils/friendly_error.dart';
 
 class AdminHomeTab extends StatelessWidget {
   const AdminHomeTab({super.key, required this.onNavigate});
@@ -495,8 +496,11 @@ class _ApproveAllReadyCardState extends State<ApproveAllReadyCard> {
         SnackBar(content: Text('$count account(s) approved.')),
       );
     } catch (error) {
+      debugPrint('Approve all failed: $error');
       messenger.showSnackBar(
-        SnackBar(content: Text('Could not approve all: $error')),
+        SnackBar(
+          content: Text('Could not approve all: ${friendlyError(error)}'),
+        ),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
