@@ -36,12 +36,12 @@ dependencies:
   cupertino_icons: ^1.0.8
   provider: ^6.1.2
   shared_preferences: ^2.3.2
-  file_picker: 10.3.10
+  file_picker: 13.5.0
   flutter_map: 8.3.2
   flutter_map_cache: ^2.1.2
   http_cache_file_store: ^2.0.0
   latlong2: ^0.10.1
-  geolocator: ^14.0.2
+  geolocator: ^14.1.2
   image_picker: ^1.2.4
   path_provider: ^2.1.5
   url_launcher: ^6.3.3
