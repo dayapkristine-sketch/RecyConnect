@@ -46,7 +46,7 @@ dependencies:
   path_provider: ^2.1.5
   url_launcher: ^6.3.3
   firebase_core: ^5.2.0
-  firebase_auth: 7.0.1
+  firebase_auth: 7.1.0
   # App Check (PIT item 13). `any` lets pub choose the release that matches
   # firebase_core; run `flutter pub upgrade firebase_app_check` and then
   # replace `any` with the ^version it prints.
